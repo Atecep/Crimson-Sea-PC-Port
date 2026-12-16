@@ -1,0 +1,674 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Crimson Sea",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Crimson Sea (original Xbox ISO)",
+      "help": "Use your original disc image for title 4B4F0002. Keep the ISO available for future launches.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ],
+      "check": {
+        "xdvdfs": "default.xbe"
+      },
+      "dumps": [
+        {
+          "name": "Crimson Sea (4B4F0002)",
+          "size": 7825162240,
+          "crc32": "2F697C8C"
+        }
+      ],
+      "destination": "assets/Crimson Sea.iso"
+    }
+  ],
+  "start": {
+    "program": [
+      "CrimsonSea",
+      "CrimsonSea.exe"
+    ],
+    "args": []
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ],
+      "new": {
+        "control_scheme": "\"classic\""
+      }
+    }
+  ],
+  "saves": [
+    "{data}/hdd/E/UDATA/4B4F0002",
+    "{data}/hdd/E/TDATA/4B4F0002",
+    "{data}/settings.toml"
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{data}/hdd/E/UDATA/4B4F0002"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ],
+    "replays": [
+      {
+        "path": "{data}/replays"
+      }
+    ]
+  },
+  "settings": [
+    {
+      "id": "display_mode",
+      "label": "Display mode",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Borderless",
+          "set": {
+            "display_mode": "\"borderless\""
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display_mode": "\"fullscreen\""
+          }
+        },
+        {
+          "label": "Windowed",
+          "set": {
+            "display_mode": "\"windowed\""
+          }
+        }
+      ],
+      "defaults": {
+        "display_mode": "\"borderless\""
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Desktop",
+          "set": {
+            "width": "0",
+            "height": "0"
+          }
+        },
+        {
+          "label": "1280 × 720",
+          "set": {
+            "width": "1280",
+            "height": "720"
+          }
+        },
+        {
+          "label": "1600 × 900",
+          "set": {
+            "width": "1600",
+            "height": "900"
+          }
+        },
+        {
+          "label": "1920 × 1080",
+          "set": {
+            "width": "1920",
+            "height": "1080"
+          }
+        },
+        {
+          "label": "2560 × 1440",
+          "set": {
+            "width": "2560",
+            "height": "1440"
+          }
+        },
+        {
+          "label": "3440 × 1440",
+          "set": {
+            "width": "3440",
+            "height": "1440"
+          }
+        },
+        {
+          "label": "3840 × 2160",
+          "set": {
+            "width": "3840",
+            "height": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "width": "0",
+        "height": "0"
+      }
+    },
+    {
+      "id": "aspect_ratio",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "aspect_ratio": "\"auto\""
+          }
+        },
+        {
+          "label": "4:3",
+          "set": {
+            "aspect_ratio": "\"4:3\""
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "aspect_ratio": "\"16:9\""
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "aspect_ratio": "\"16:10\""
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "aspect_ratio": "\"21:9\""
+          }
+        },
+        {
+          "label": "32:9",
+          "set": {
+            "aspect_ratio": "\"32:9\""
+          }
+        }
+      ],
+      "defaults": {
+        "aspect_ratio": "\"auto\""
+      }
+    },
+    {
+      "id": "ultrawide",
+      "label": "Ultrawide",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ultrawide": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ultrawide": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ultrawide": "true"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "Vertical sync",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "vsync": "true"
+      }
+    },
+    {
+      "id": "fps_counter",
+      "label": "FPS counter",
+      "group": "Display",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "fps_counter": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "fps_counter": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "fps_counter": "false"
+      }
+    },
+    {
+      "id": "render_percent",
+      "label": "Render scale",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "50%",
+          "set": {
+            "render_percent": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "render_percent": "75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "render_percent": "100"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "render_percent": "125"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "render_percent": "150"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "render_percent": "200"
+          }
+        }
+      ],
+      "defaults": {
+        "render_percent": "100"
+      }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-aliasing",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "anti_aliasing": "\"off\""
+          }
+        },
+        {
+          "label": "SMAA",
+          "set": {
+            "anti_aliasing": "\"smaa\""
+          }
+        }
+      ],
+      "defaults": {
+        "anti_aliasing": "\"off\""
+      }
+    },
+    {
+      "id": "anisotropic_filtering",
+      "label": "Anisotropic filtering",
+      "group": "Graphics",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "anisotropic_filtering": "0"
+          }
+        },
+        {
+          "label": "2×",
+          "set": {
+            "anisotropic_filtering": "2"
+          }
+        },
+        {
+          "label": "4×",
+          "set": {
+            "anisotropic_filtering": "4"
+          }
+        },
+        {
+          "label": "8×",
+          "set": {
+            "anisotropic_filtering": "8"
+          }
+        },
+        {
+          "label": "16×",
+          "set": {
+            "anisotropic_filtering": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "anisotropic_filtering": "0"
+      }
+    },
+    {
+      "id": "sharpening_percent",
+      "label": "Sharpening (%)",
+      "group": "Graphics",
+      "slider": {
+        "key": "sharpening_percent",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "sharpening_percent": "0"
+      }
+    },
+    {
+      "id": "control_scheme",
+      "label": "Control scheme",
+      "group": "Gameplay",
+      "choices": [
+        {
+          "label": "Classic",
+          "set": {
+            "control_scheme": "\"classic\""
+          }
+        },
+        {
+          "label": "Modern",
+          "set": {
+            "control_scheme": "\"modern\""
+          }
+        }
+      ],
+      "defaults": {
+        "control_scheme": "\"classic\""
+      }
+    },
+    {
+      "id": "lockon_camera",
+      "label": "Lock-on camera (Modern)",
+      "group": "Gameplay",
+      "choices": [
+        {
+          "label": "Free",
+          "set": {
+            "lockon_camera": "\"free\""
+          }
+        },
+        {
+          "label": "Follow",
+          "set": {
+            "lockon_camera": "\"follow\""
+          }
+        }
+      ],
+      "defaults": {
+        "lockon_camera": "\"free\""
+      }
+    },
+    {
+      "id": "controller_icons",
+      "label": "Button icons",
+      "group": "Gameplay",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "controller_icons": "\"auto\""
+          }
+        },
+        {
+          "label": "Xbox 360",
+          "set": {
+            "controller_icons": "\"xbox360\""
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "controller_icons": "\"playstation\""
+          }
+        }
+      ],
+      "defaults": {
+        "controller_icons": "\"auto\""
+      }
+    },
+    {
+      "id": "controller_vibration",
+      "label": "Controller vibration",
+      "group": "Gameplay",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "controller_vibration": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "controller_vibration": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "controller_vibration": "true"
+      }
+    },
+    {
+      "id": "mouse_sensitivity_x",
+      "label": "Sensitivity X (%)",
+      "group": "Mouse",
+      "slider": {
+        "key": "mouse_sensitivity_x",
+        "min": 10,
+        "max": 300,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "mouse_sensitivity_x": "100"
+      }
+    },
+    {
+      "id": "mouse_invert_x",
+      "label": "Invert X",
+      "group": "Mouse",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mouse_invert_x": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mouse_invert_x": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_invert_x": "false"
+      }
+    },
+    {
+      "id": "mouse_sensitivity_y",
+      "label": "Sensitivity Y (%)",
+      "group": "Mouse",
+      "slider": {
+        "key": "mouse_sensitivity_y",
+        "min": 10,
+        "max": 300,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "mouse_sensitivity_y": "100"
+      }
+    },
+    {
+      "id": "mouse_invert_y",
+      "label": "Invert Y",
+      "group": "Mouse",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "mouse_invert_y": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "mouse_invert_y": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "mouse_invert_y": "false"
+      }
+    },
+    {
+      "id": "ctrl_sensitivity_x",
+      "label": "Sensitivity X (%)",
+      "group": "Controller",
+      "slider": {
+        "key": "ctrl_sensitivity_x",
+        "min": 10,
+        "max": 300,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "ctrl_sensitivity_x": "100"
+      }
+    },
+    {
+      "id": "ctrl_invert_x",
+      "label": "Invert X",
+      "group": "Controller",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ctrl_invert_x": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ctrl_invert_x": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ctrl_invert_x": "false"
+      }
+    },
+    {
+      "id": "ctrl_sensitivity_y",
+      "label": "Sensitivity Y (%)",
+      "group": "Controller",
+      "slider": {
+        "key": "ctrl_sensitivity_y",
+        "min": 10,
+        "max": 300,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "ctrl_sensitivity_y": "100"
+      }
+    },
+    {
+      "id": "ctrl_invert_y",
+      "label": "Invert Y",
+      "group": "Controller",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ctrl_invert_y": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ctrl_invert_y": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ctrl_invert_y": "false"
+      }
+    },
+    {
+      "id": "left_stick_deadzone",
+      "label": "Left stick deadzone (%)",
+      "group": "Controller",
+      "slider": {
+        "key": "left_stick_deadzone",
+        "min": -1,
+        "max": 95,
+        "step": 1,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "left_stick_deadzone": "-1"
+      },
+      "help": "Use -1 for the original deadzone."
+    },
+    {
+      "id": "right_stick_deadzone",
+      "label": "Right stick deadzone (%)",
+      "group": "Controller",
+      "slider": {
+        "key": "right_stick_deadzone",
+        "min": -1,
+        "max": 95,
+        "step": 1,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "right_stick_deadzone": "-1"
+      },
+      "help": "Use -1 for the original deadzone."
+    }
+  ]
+}

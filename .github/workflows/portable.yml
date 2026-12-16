@@ -1,0 +1,230 @@
+name: Portable builds and releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Portable build operation
+        type: choice
+        options: [build-only, build-and-draft-release]
+        default: build-only
+        required: true
+      version:
+        description: Required for a draft and must match the CMake version (for example v0.8.0)
+        type: string
+        required: false
+      windows_dxc:
+        description: Build DXC from pinned source or use the verified upstream ZIP
+        type: choice
+        options: [source, release-zip]
+        default: source
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portable-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      package: ${{ steps.mode.outputs.package }}
+      draft: ${{ steps.mode.outputs.draft }}
+      version: ${{ steps.mode.outputs.version }}
+      linux_archive: ${{ steps.mode.outputs.linux_archive }}
+      gnu_sources: ${{ steps.mode.outputs.gnu_sources }}
+      windows_archive: ${{ steps.mode.outputs.windows_archive }}
+      windows_dxc: ${{ steps.mode.outputs.windows_dxc }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - name: Test the release policy
+        run: python3 -B -m unittest discover -s tools/ci -p 'test_*.py'
+      - id: mode
+        name: Check the operation, version and DXC input
+        env:
+          EVENT: ${{ github.event_name }}
+          OPERATION: ${{ inputs.operation }}
+          VERSION: ${{ inputs.version }}
+          WINDOWS_DXC: ${{ inputs.windows_dxc }}
+        run: python3 -B tools/ci/release_policy.py
+
+  linux-package:
+    needs: plan
+    if: needs.plan.outputs.package == 'true'
+    runs-on: ubuntu-24.04
+    environment: portable-build-inputs
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate the restricted title input
+        env:
+          CRIMSONSEA_TITLE_TOML_B64: ${{ secrets.CRIMSONSEA_TITLE_TOML_B64 }}
+          CRIMSONSEA_TITLE_TOML_SHA256: ${{ vars.CRIMSONSEA_TITLE_TOML_SHA256 }}
+        run: python3 tools/ci/write_title.py "$RUNNER_TEMP/cs-input/title.toml"
+      - name: Fetch pinned dependency sources and build Jammy image
+        run: |
+          python3 tools/ci/fetch_sources.py "$RUNNER_TEMP/cs-deps"
+          docker build --platform linux/amd64 -f tools/linux/Dockerfile.jammy -t cs-jammy tools/linux
+      - name: Build, package and audit Linux
+        run: |
+          mkdir -p "$RUNNER_TEMP/cs-output"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/work \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/cs-output:/work" \
+            -v "$RUNNER_TEMP/cs-input:/inputs:ro" -v "$RUNNER_TEMP/cs-deps:/deps:ro" \
+            cs-jammy bash -ec '
+              test ! -e /src/assets && test ! -e /src/config/game.toml && test ! -e /src/generated
+              bash /src/tools/linux/build_portable_jammy.sh /inputs/title.toml /work \
+                -DFETCHCONTENT_SOURCE_DIR_ZYDIS=/deps/zydis-src \
+                -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS=/deps/tomlplusplus-src \
+                -DFETCHCONTENT_SOURCE_DIR_IMGUI=/deps/imgui-src \
+                -DFETCHCONTENT_SOURCE_DIR_SDL3=/deps/sdl3-src
+              test ! -e /work/build/generated
+              python3 /src/tools/ci/audit_package.py /work/CrimsonSea-linux-x86_64.tar.xz --title /inputs/title.toml
+            '
+      - name: Verify and bundle the corresponding GNU sources
+        env:
+          ARCHIVE: ${{ needs.plan.outputs.linux_archive }}
+          GNU_SOURCES: ${{ needs.plan.outputs.gnu_sources }}
+        run: |
+          cd "$RUNNER_TEMP/cs-output"
+          if [ "$ARCHIVE" != CrimsonSea-linux-x86_64.tar.xz ]; then
+            mv -- CrimsonSea-linux-x86_64.tar.xz "$ARCHIVE"
+          fi
+          python3 "$GITHUB_WORKSPACE/tools/ci/bundle_gnu_sources.py" "$ARCHIVE" "$GNU_SOURCES"
+      - name: Remove restricted input
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/cs-input/title.toml"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: portable-linux
+          path: |
+            ${{ runner.temp }}/cs-output/${{ needs.plan.outputs.linux_archive }}
+            ${{ runner.temp }}/cs-output/${{ needs.plan.outputs.gnu_sources }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  windows-package:
+    needs: plan
+    if: needs.plan.outputs.package == 'true'
+    runs-on: windows-2022
+    environment: portable-build-inputs
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Validate the restricted title input
+        shell: pwsh
+        env:
+          CRIMSONSEA_TITLE_TOML_B64: ${{ secrets.CRIMSONSEA_TITLE_TOML_B64 }}
+          CRIMSONSEA_TITLE_TOML_SHA256: ${{ vars.CRIMSONSEA_TITLE_TOML_SHA256 }}
+        run: python tools/ci/write_title.py "$env:RUNNER_TEMP/cs-input/title.toml"
+      - name: Build, package and audit Windows COFF
+        shell: pwsh
+        env:
+          WINDOWS_DXC: ${{ needs.plan.outputs.windows_dxc }}
+        run: |
+          foreach ($path in 'assets', 'config/game.toml', 'generated') {
+              if (Test-Path $path) { throw "Unexpected source input: $path" }
+          }
+          ./tools/ci/build-windows.ps1 -Work "$env:RUNNER_TEMP/cs-output" `
+              -Title "$env:RUNNER_TEMP/cs-input/title.toml" -DxcMode $env:WINDOWS_DXC
+      - name: Name the Windows archive
+        shell: pwsh
+        env:
+          ARCHIVE: ${{ needs.plan.outputs.windows_archive }}
+        run: |
+          if ($env:ARCHIVE -ne 'CrimsonSea-windows-x86_64.zip') {
+              Rename-Item -LiteralPath "$env:RUNNER_TEMP/cs-output/dist/CrimsonSea-windows-x86_64.zip" -NewName $env:ARCHIVE
+          }
+      - name: Remove restricted input
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP/cs-input/title.toml" -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: portable-windows
+          path: ${{ runner.temp }}/cs-output/dist/${{ needs.plan.outputs.windows_archive }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  checksums:
+    needs: [plan, linux-package, windows-package]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: portable-*
+          merge-multiple: true
+          path: dist
+      - name: Hash the two portable archives and the corresponding source archive
+        working-directory: dist
+        env:
+          LINUX_ARCHIVE: ${{ needs.plan.outputs.linux_archive }}
+          WINDOWS_ARCHIVE: ${{ needs.plan.outputs.windows_archive }}
+          GNU_SOURCES: ${{ needs.plan.outputs.gnu_sources }}
+        run: sha256sum -- "$LINUX_ARCHIVE" "$WINDOWS_ARCHIVE" "$GNU_SOURCES" > SHA256SUMS.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-sha256
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  draft-release:
+    needs: [plan, checksums]
+    if: github.event_name == 'workflow_dispatch' && needs.plan.outputs.draft == 'true'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: draft-release-${{ needs.plan.outputs.version }}
+      cancel-in-progress: false
+    environment: draft-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: portable-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-sha256
+          path: dist
+      - name: Verify assets and create the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+          LINUX_ARCHIVE: ${{ needs.plan.outputs.linux_archive }}
+          WINDOWS_ARCHIVE: ${{ needs.plan.outputs.windows_archive }}
+          GNU_SOURCES: ${{ needs.plan.outputs.gnu_sources }}
+        working-directory: dist
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          tag=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$VERSION" --jq \
+            ".[] | select(.ref == \"refs/tags/$VERSION\") | .ref")
+          release=$(gh api --paginate "repos/$GH_REPO/releases" --jq \
+            ".[] | select(.tag_name == \"$VERSION\") | .id")
+          if [ -n "$tag" ] || [ -n "$release" ]; then
+            echo "The requested version already has a tag or GitHub release." >&2
+            exit 1
+          fi
+          gh release create "$VERSION" --draft --target "$TARGET_SHA" --title "$VERSION" \
+            --notes "Corresponding source for the bundled GNU runtime libraries is attached as \`$GNU_SOURCES\`." \
+            "$LINUX_ARCHIVE" "$WINDOWS_ARCHIVE" "$GNU_SOURCES" SHA256SUMS.txt

@@ -1,0 +1,51 @@
+# Observed in retail Crimson Sea, title 4B4F0002, XDK 1.0.5120.
+# Addresses in the comments are guest virtual addresses.
+[layout]
+CDevice_Push = 0x0                   # SetTexture, 0x3A8550
+CDevice_PushThreshold = 0x4          # SetTexture, 0x3A8553
+CDevice_Flags = 0x8                  # CreateDevice, 0x3BB4F7–0x3BB513
+CDevice_BaseVertex = 0x1C            # SetIndices, 0x3A886E
+CDevice_IndexBuffer = 0x388          # SetIndices, 0x3A8868
+CDevice_RefCount = 0x4FC             # D3DDevice_AddRef, 0x3A88D5 / D3DDevice_Release, 0x3A88F7
+CDevice_ZScale = 0x50C               # GetViewportOffsetAndScale, 0x3AE8B0–0x3AE8C2
+CDevice_SuperSampleX = 0x518         # GetViewportOffsetAndScale, 0x3AE810
+CDevice_SuperSampleY = 0x51C         # GetViewportOffsetAndScale, 0x3AE832
+CDevice_Transforms = 0x810           # SetTransform, 0x3A7DBE–0x3A7DCC
+CDevice_Viewport = 0xA90             # GetViewportOffsetAndScale, 0x3AE7F5
+CDevice_ScreenSpaceOffset = 0xAA8    # GetViewportOffsetAndScale, 0x3AE81E
+CDevice_Textures = 0xB38             # SetTexture, 0x3A8510/0x3A8547
+CDevice_Palettes = 0xB48             # SetPalette, 0x3A873C/0x3A8773
+CDevice_RenderTarget = 0x15B4        # GetRenderTarget2, 0x3A7D35
+CDevice_Depth = 0x15B8               # GetDepthStencilSurface2, 0x3A7D75
+CDevice_BackBuffer = 0x15C0          # GetBackBuffer2, 0x3A7506–0x3A750D, index 0
+CDevice_FrontBuffer = 0x15C4         # GetBackBuffer2, 0x3A74F4–0x3A750D, index -1
+CDevice_SwapCount = 0x2010           # Swap, 0x3AAC10/0x3AAC81
+CDevice_Size = 0x2030                # CreateDevice, 0x3BB53A–0x3BB53F, clears 0x80C dwords
+DirtyFlags_Texture = 0x4800          # SetTexture, 0x3A858E
+TextureState_Stage = 32              # SetTextureStageStateNotInline, 0x28436
+Stream_Size = 12                     # SetStreamSource, 0x3AB59A–0x3AB59D
+Stream_Stride = 0                    # SetStreamSource, 0x3AB5E2
+Stream_Buffer = 8                    # SetStreamSource, 0x3AB5E8
+CDirectSoundStream_Vtable = 0        # CDirectSoundStream constructor, 0x35C9C6
+CDirectSoundStream_Vtable2 = 4       # CDirectSoundStream constructor, 0x35C9B5/0x35C9BF
+EffectsImage_Skip0 = 0x804           # descriptor computation, 0x35F9A0
+EffectsImage_Skip1 = 0x80C           # descriptor computation, 0x35F9A6
+EffectsImage_Desc = 0x818            # descriptor computation, 0x35F9AF
+XPP_Current = 0                      # XGetDevices, 0x3CE78D
+XPP_Changed = 4                      # XGetDevices, 0x3CE78F
+XPP_Previous = 8                     # XGetDevices, 0x3CE795
+CDevice_Time = 0x2C                  # SetFence, 0x3ACE23/0x3ACE98
+CDevice_PixelShader = 0x36C          # SetPixelShader, 0x3A5838/0x3A5848
+CDevice_VertexShader = 0x37C         # SetVertexShader, 0x3AC149
+PixelShader_Definition = 0x8         # CreatePixelShader, 0x3A57A1
+CDevice_BackBufferScale = 0x528      # SetBackBufferScale, 0x3AAD85/0x3AAD92
+CDevice_AutoDepth = 0x15CC           # framebuffer initialization, 0x3B499D/0x3B3372
+CDevice_VBlankCallback = 0x1950      # SetVerticalBlankCallback, 0x3A8B45 and handler 0x3B5BFE
+CDevice_VBlankEvent = 0x1954         # BlockUntilVerticalBlank, 0x3A8BF7
+CDevice_DisplayFlags = 0x1974        # GetDisplayMode, 0x3A721F/0x3A7238
+CDevice_VBlankCount = 0x1980         # GetDisplayFieldStatus, 0x3A8B05 and IRQ handler
+CDevice_Field = 0x1990               # GetDisplayFieldStatus, 0x3A8B1F and 0x3B5BC4
+CDevice_GammaRamps = 0x199C          # SetGammaRamp, 0x3A7633
+CDevice_GammaPending = 0x1F9C        # SetGammaRamp, 0x3A760E
+
+VertexShader_GuestHeap = 1 # Create at 0x3ABE50 and release via the guest heap, including inlined callers.

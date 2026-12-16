@@ -1,0 +1,54 @@
+# Local game files and generated title metadata
+/assets/
+*.[iI][sS][oO]
+*.[xX][bB][eE]
+*.[xX][bB][xX]
+*.[xX][mM][vV]
+*.[gG][rR][pP]
+*.[gG][rR][lL]
+/config/game.toml*
+signatures.toml*
+XDK5120_SIGNATURES_GZIP_BASE64
+
+# Build products and local packaging
+/build/
+/out/
+/generated/
+/cmake-build-*/
+/CMakeUserPresets.json
+/CMakeCache.txt
+/CMakeFiles/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+*.pdb
+*.zip
+*.tar.xz
+
+# Runtime profiles, recordings and diagnostics
+userdata/
+recompdata/
+hdd/
+logs/
+replays/
+CrashDumps/
+settings.toml
+*.input
+*.log
+*.dmp
+*.bmp
+*.spv
+
+# Private notes, caches and editor settings
+DEVELOPMENT_HISTORY.md
+.local/
+.cache/
+__pycache__/
+*.py[cod]
+.vs/
+.vscode/
+.idea/
