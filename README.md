@@ -88,14 +88,6 @@ The first launch recompiles the game locally. Subsequent launches reuse the comp
 
 When updating, preserve your `assets/` and `userdata/` folders to retain the game image, saves, settings and compilation cache.
 
-### RecompLauncher
-
-The port also supports [RecompLauncher](https://recomplauncher.com/), including Easy Setup, automatic first-launch recompilation and configuration through Game Settings.
-
-Add the extracted game folder to the launcher, select **Play** and choose your original ISO when prompted by Easy Setup. Preserve the launcher-managed data profile when updating manually.
-
-RecompLauncher is optional. The standalone version does not require it.
-
 ## System Requirements
 
 | Component | Current target |
@@ -109,7 +101,7 @@ Linux also requires the system C++ runtime, zlib and the Vulkan loader. A defini
 
 ## Current Status & Known Issues
 
-The opening sections of the game and combat in Quest 01 have been tested on Linux. Full campaign compatibility and the Windows release build are still to be verified.
+The opening sections of the game and combat in Quest 01 have been tested on Linux. Full campaign compatibility is still to be verified.
 
 - Gameplay is capped at 60 FPS to preserve the original game timing.
 - Modern manual aim is stationary; normal firing supports movement.
