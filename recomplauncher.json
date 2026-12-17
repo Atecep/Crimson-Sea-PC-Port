@@ -1,7 +1,8 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "name": "Crimson Sea",
+  "repo": "Atecep/Crimson-Sea-PC-Port",
+  "name": "Crimson Sea PC Port",
   "inputs": [
     {
       "id": "game",
