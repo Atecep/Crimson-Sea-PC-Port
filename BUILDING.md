@@ -14,8 +14,9 @@ checkout is needed to build the game.
 
 **Validation status:** Linux builds, the local Windows static build
 (`build.bat`), and local Windows portable compilation and first-launch
-recompilation from the retail ISO have been validated locally. The GitHub
-Actions Windows CI workflow (`windows-2022`) has not yet been executed remotely.
+recompilation from the retail ISO have been validated locally. The v0.8.0
+GitHub Actions release packages for Linux and Windows have also been tested
+successfully. Full campaign compatibility remains to be verified.
 
 ## Build inputs
 
@@ -294,12 +295,22 @@ or newer and a compatible Vulkan driver.
 
 ### Supported disc and first launch
 
-In Easy Setup, select the original Crimson Sea Xbox ISO and keep it available.
-The tested image measures **7,825,162,240 bytes** with CRC32 **`2F697C8C`**.
-These values were measured locally. The launcher also checks the disc for
-`default.xbe`. The host verifies its SHA-1 against
-`4f6db0de8694e0415b8dd849443b851b2b36c55f`.
+The supported game version is the **European (EU/PAL) release of Crimson Sea
+for the original Xbox**. North American (NTSC-U) and Japanese (NTSC-J)
+versions have not been validated and are not currently supported.
 
+Technical reference for the tested European disc:
+
+| Property | Value |
+| --- | --- |
+| ISO size | 7,825,162,240 bytes |
+| ISO CRC32 | `2F697C8C` |
+| `default.xbe` SHA-1 | `4f6db0de8694e0415b8dd849443b851b2b36c55f` |
+
+These values were measured locally. The launcher also checks the disc for
+`default.xbe`. The host verifies the executable against the SHA-1 above.
+
+In Easy Setup, select your European game ISO and keep it available.
 The launcher places the image at `assets/Crimson Sea.iso`. The port prepares
 the game code on first launch and reuses the module while its cache key and
 file remain valid. Updating the host or compiler can trigger recompilation.

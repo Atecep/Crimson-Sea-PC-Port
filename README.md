@@ -12,7 +12,7 @@
 
 Experience the original Xbox game with enhanced graphics, native widescreen support, a modern free camera, redesigned PC controls and sharper text throughout the game. Keep the original gameplay experience with Classic controls or switch to Modern for a more contemporary way to play.
 
-Powered by XBER-Cross and static recompilation. No emulator required. Bring your own original game disc image.
+Powered by XBER-Cross and static recompilation. No emulator required. Bring your own original European (EU/PAL) Xbox game disc image.
 
 **[Download](https://github.com/Atecep/Crimson-Sea-PC-Port/releases) · [Installation](#installation) · [Known Issues](#current-status--known-issues) · [Report a Bug](https://github.com/Atecep/Crimson-Sea-PC-Port/issues)**
 
@@ -75,18 +75,27 @@ Modern also offers a choice between a free camera and a camera that follows the 
 
 ## Installation
 
-> **An original Xbox copy of Crimson Sea is required.** No original game disc image is included. See [supported disc information](BUILDING.md#recomplauncher).
+> **Required game version: Crimson Sea for the original Xbox, European (EU/PAL) release.**
+> North American (NTSC-U) and Japanese (NTSC-J) versions have not been validated and are not currently supported. No original game disc image is included.
 
 ### Standalone
 
 1. Download the appropriate Windows `.zip` or Linux `.tar.xz` package from [GitHub Releases](https://github.com/Atecep/Crimson-Sea-PC-Port/releases).
 2. Extract the entire archive to a writable folder.
-3. Place your original game ISO in the `assets/` folder.
+3. Place your European game ISO in the `assets/` folder as `Crimson Sea.iso`.
 4. Launch `CrimsonSea.exe` on Windows or `./CrimsonSea` on Linux.
 
 The first launch recompiles the game locally. Subsequent launches reuse the compiled module. Keep your ISO available.
 
 When updating, preserve your `assets/` and `userdata/` folders to retain the game image, saves, settings and compilation cache.
+
+### RecompLauncher
+
+Select your European (EU/PAL) game ISO through Easy Setup when prompted. Keep the ISO available for subsequent launches.
+
+### Supported Disc
+
+The port was developed and tested with the European (EU/PAL) release of Crimson Sea. The original game executable must match the supported version. For exact disc size and verification hashes, see [technical disc information](BUILDING.md#supported-disc-and-first-launch).
 
 ## System Requirements
 
@@ -101,7 +110,7 @@ Linux also requires the system C++ runtime, zlib and the Vulkan loader. A defini
 
 ## Current Status & Known Issues
 
-The opening sections of the game and combat in Quest 01 have been tested on Linux. Full campaign compatibility is still to be verified.
+The Windows and Linux release packages have been tested successfully. The opening sections of the game and combat in Quest 01 have been tested on Linux. Full campaign compatibility is still to be verified.
 
 - Gameplay is capped at 60 FPS to preserve the original game timing.
 - Modern manual aim is stationary; normal firing supports movement.
