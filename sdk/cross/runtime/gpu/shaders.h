@@ -15,7 +15,7 @@ enum TexKind : uint8_t { kTexNone, kTex2D, kTex3D, kTexCube };
 struct TexInfo {
     uint8_t kind = kTexNone;
     uint8_t rect = 0;    // linear texture, coordinates in texels
-    uint8_t shadow = 0;  // depth texture: 1 D24, 2 D16
+    uint8_t shadow = 0;  // depth texture: 1 D24, 2 D16, 3 F16
     uint8_t flags = 0;   // kTexWide; remaining bits belong to backend extensions
 };
 enum : uint8_t {
@@ -35,6 +35,7 @@ struct PixelKey {
     uint32_t proj = 0;       // fixed function: bit per stage sampled at coordinates divided by w
     uint32_t quad = 0;       // a screen quad: QuadHlsl
     uint32_t fade_overlay = 0;  // title opts in to feathered translucent overlay coverage
+    uint32_t wbuffer = 0;
     uint32_t smoothing = 0;  // which fragment coverage tests are required
     bool operator==(const PixelKey& o) const;
 };
@@ -116,5 +117,6 @@ struct DrawConstants {
     float clipZ[4];      // projection Z row before viewport depth mapping
     float point[4];      // register size and programmable size selection, declared for point shaders only
     float coverage[4];   // inverse sample grid scale xy, guest horizontal origin, raw mask bits
+    float wParams[4];   // W scale, origin, constant and slope offsets
 };
 }  // namespace gpu

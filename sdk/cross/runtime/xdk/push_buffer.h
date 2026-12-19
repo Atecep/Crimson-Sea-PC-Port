@@ -73,6 +73,46 @@ inline bool ReadPacket(std::span<const uint32_t>& words, Packet& out) {
     return true;
 }
 
+// Local DMA window only. One hardware return slot, no implicit wrap.
+// Bound total work (including payloads) even on cyclic command graphs.
+struct Flow {
+    std::span<const uint32_t> window;
+    uint32_t base;
+    size_t pc = 0, resume = SIZE_MAX;
+    size_t remaining = window.size() * 4;
+
+    bool Done() const { return pc == window.size() && resume == SIZE_MAX; }
+
+    bool Next(Packet& packet) {
+        while (pc < window.size() && remaining) {
+            uint32_t h = window[pc];
+            --remaining;
+            if (h == 0x00020000) {
+                if (resume == SIZE_MAX) return false;
+                pc = resume;
+                resume = SIZE_MAX;
+            } else if ((h & 3) == 1 || (h & 3) == 2 || (h & 0xE0000003) == 0x20000000) {
+                uint32_t target = (h & 3) ? h & ~3u : h & 0x1FFFFFFC;
+                if (target < base || (target - base) % 4) return false;
+                size_t next = (target - base) / 4;
+                if (next > window.size()) return false;
+                if ((h & 3) == 2) {
+                    if (resume != SIZE_MAX || next == window.size()) return false;
+                    resume = pc + 1;
+                }
+                pc = next;
+            } else {
+                auto words = window.subspan(pc);
+                if (!ReadPacket(words, packet) || packet.values.size() > remaining) return false;
+                remaining -= packet.values.size();
+                pc += 1 + packet.values.size();
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 // Fixup records are byte copies. The next record follows immediately after the payload.
 inline bool ApplyFixups(std::span<std::byte> commands, std::span<const std::byte> fixups) {
     while (fixups.size() >= 4) {

@@ -60,7 +60,15 @@ bool Analysis::ReadTable(uint32_t jmp_va, const ZydisDecodedOperand& mem, JumpTa
     for (uint32_t i = 0; i < 1024; i++) {
         uint32_t t;
         if (!img.Read32(jt.table + i * 4, t)) break;
-        if (!IsCode(t)) {
+        const uint32_t slot = jt.table + i * 4;
+        if (i && slot >= lo_ && slot < hi_ && cover_[slot - lo_] == 1) break;
+        // A single interior null is padding only when immediately followed
+        // by a code pointer. Keep its slot but never emit a target for zero.
+        uint32_t next;
+        const bool hole = i && t == 0 && i + 1 < 1024 && slot <= UINT32_MAX - 4 &&
+                          !(slot + 4 >= lo_ && slot + 4 < hi_ && cover_[slot + 4 - lo_] == 1) &&
+                          img.Read32(slot + 4, next) && IsCode(next);
+        if (!IsCode(t) && !hole) {
             if (i == 0 && jt.table == uint32_t(mem.mem.disp.value)) {
                 // index 0 unused, its slot overlaps code: the table proper starts one entry later
                 jt.table += 4;
@@ -69,7 +77,6 @@ bool Analysis::ReadTable(uint32_t jmp_va, const ZydisDecodedOperand& mem, JumpTa
             }
             break;
         }
-        if (i && jt.table + i * 4 >= lo_ && jt.table + i * 4 < hi_ && cover_[jt.table + i * 4 - lo_] == 1) break;
         jt.targets.push_back(t);
         jt.slots.push_back(jt.table + i * 4);
     }

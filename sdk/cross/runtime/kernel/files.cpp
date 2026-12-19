@@ -107,6 +107,7 @@ struct File : Object {
     const Disc::Entry* entry = nullptr;  // on the disc image instead of a host path
     bool dir = false;
     uint64_t pos = 0;
+    uint32_t mode = 0;
     std::vector<fs::directory_entry> entries;
     std::vector<const Disc::Entry*> disc_entries;
     size_t next = 0;
@@ -115,7 +116,7 @@ struct File : Object {
     ObjectRef completion_port;       // NtSetInformationFile FileCompletionInformation, null when unassociated
     uint32_t completion_key = 0;
     std::mutex io;  // threads sharing a handle: seek and transfer stay together
-    File() : Object(ObjType::File) {}
+    explicit File(uint32_t options = 0x20) : Object(ObjType::File), mode(options & 0x3e) {}
     ~File() override {
         if (fp) std::fclose(fp);
         if (delete_on_close) {
@@ -202,11 +203,11 @@ bool WildMatch(const std::string& pat, const std::string& s) {
 namespace {
 
 // past 2 GB a long offset wraps on Windows
-void Seek(FILE* fp, uint64_t pos) {
+bool Seek(FILE* fp, uint64_t pos) {
 #ifdef _WIN32
-    _fseeki64(fp, int64_t(pos), SEEK_SET);
+    return _fseeki64(fp, int64_t(pos), SEEK_SET) == 0;
 #else
-    fseeko(fp, off_t(pos), SEEK_SET);
+    return fseeko(fp, off_t(pos), SEEK_SET) == 0;
 #endif
 }
 
@@ -225,12 +226,6 @@ std::shared_ptr<File> FileFromHandle(uint32_t h) {
 std::string ObjectName(uint32_t attrs, uint32_t* root = nullptr) {
     if (root) *root = R32(attrs);
     return ReadAnsiString(R32(attrs + 4));
-}
-
-void Complete(uint32_t event, uint32_t apc, uint32_t apc_ctx, uint32_t iosb) {
-    if (event)
-        if (ObjectRef e = FromHandle(event)) SetEvent(*e);
-    if (apc && Current()) QueueApc(*Current(), apc, apc_ctx, iosb, 0);
 }
 
 }  // namespace
@@ -369,7 +364,7 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
         IoStatus(iosb, kFileIsADirectory, 0);
         return kFileIsADirectory;
     }
-    auto f = std::make_shared<File>();
+    auto f = std::make_shared<File>(options);
     f->xbox = Normalize(name);
     f->entry = e;
     f->dir = e->dir;
@@ -432,7 +427,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
             IoStatus(iosb, kFileIsADirectory, 0);
             return kFileIsADirectory;
         }
-        auto f = std::make_shared<File>();
+        auto f = std::make_shared<File>(options);
         f->host = host;
         f->xbox = Normalize(name);
         f->dir = true;
@@ -490,7 +485,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         IoStatus(iosb, kAccessDenied, 0);
         return kAccessDenied;
     }
-    auto f = std::make_shared<File>();
+    auto f = std::make_shared<File>(options);
     f->host = host;
     f->xbox = Normalize(name);
     f->fp = fp;
@@ -515,7 +510,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
     }
-    auto f = std::make_shared<File>();
+    auto f = std::make_shared<File>(options);
     f->host = host;
     f->xbox = Normalize(name);
     f->dir = fs::is_directory(host, ec);
@@ -524,7 +519,6 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
         if (!f->fp) f->fp = OpenHostFile(host, "rb");
         if (!f->fp) return kAccessDenied;
     }
-    (void)options;
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, 1);
     return kSuccess;
@@ -532,32 +526,49 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
 
 // I/O completes before the call returns: the status block is written, then the file object, the event and the
 // APC are signalled (GetOverlappedResult without an event waits on the file handle)
-static uint32_t Finish(File& f, uint32_t status, uint32_t n, uint32_t event, uint32_t apc, uint32_t apc_ctx, uint32_t iosb) {
+static uint32_t Finish(File& f, uint32_t status, uint32_t n, const ObjectRef& event, uint32_t apc, uint32_t apc_ctx, uint32_t iosb) {
     IoStatus(iosb, status, n);
     SetEvent(f);
-    Complete(event, apc, apc_ctx, iosb);
+    if (event) SetEvent(*event);
+    if (apc && Current()) QueueApc(*Current(), apc, apc_ctx, iosb, 0);
     // a file bound to a completion port posts its packet at completion; transfers never pend here, so the packet
     // is queued synchronously, and an APC routine (which NT forbids beside a port) suppresses the post
     if (f.completion_port && !apc) PostIoCompletion(f.completion_port, f.completion_key, apc_ctx, status, n);
     return status;
 }
 
-static uint64_t Offset(File& f, uint32_t off) {
-    int64_t o = off ? int64_t(R64(off)) : -1;
-    return o >= 0 ? uint64_t(o) : f.pos;
-}
-
 // pages is the FILE_SEGMENT_ELEMENT array for scatter and gather, 0 for one buffer
 static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
-    uint32_t h = a[0], event = a[1], apc = a[2], apc_ctx = a[3], iosb = a[4], buf = a[5], len = a[6], off = a[7];
+    uint32_t h = a[0], event_handle = a[1], apc = a[2], apc_ctx = a[3], iosb = a[4], buf = a[5], len = a[6], off = a[7];
     auto f = FileFromHandle(h);
     if (!f) return kInvalidHandle;
     std::lock_guard<std::mutex> lock(f->io);
     if (!f->fp && !f->entry) return kInvalidHandle;
     if (write && f->entry) return kAccessDenied;
+    ObjectRef event = event_handle ? FromHandle(event_handle) : nullptr;
+    if (event_handle && !event) return kInvalidHandle;
+    if (event && event->type != ObjType::Event) return kObjectTypeMismatch;
+    constexpr int64_t current = -2, append = -1;
+    const int64_t offset = off ? int64_t(R64(off)) : current;
+    if (offset < current || (offset == append && !write)) return kInvalidParameter;
+    // Keep the existing sequential extension for implicit async transfers.
+    const bool advance = offset == current || (f->mode & 0x30);
+    uint64_t pos = offset == current ? f->pos : uint64_t(offset);
     ResetEvent(*f);
-    uint64_t pos = Offset(*f, off);
-    if (f->fp) Seek(f->fp, pos);
+    if (event) ResetEvent(*event);
+    constexpr uint32_t io_error = 0xC0000185;
+    if (f->fp) {
+        std::clearerr(f->fp);
+        if (offset == append) {
+#ifdef _WIN32
+            const auto end = _fseeki64(f->fp, 0, SEEK_END) ? -1 : _ftelli64(f->fp);
+#else
+            const auto end = fseeko(f->fp, 0, SEEK_END) ? -1 : ftello(f->fp);
+#endif
+            if (end < 0) return Finish(*f, io_error, 0, event, apc, apc_ctx, iosb);
+            pos = uint64_t(end);
+        } else if (!Seek(f->fp, pos)) return Finish(*f, io_error, 0, event, apc, apc_ctx, iosb);
+    }
     uint32_t n = 0;
     while (n < len) {
         uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
@@ -568,7 +579,9 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         n += uint32_t(done);
         if (done < chunk) break;
     }
-    f->pos = pos + n;
+    if (advance && n) f->pos = pos + n;
+    if (!write && f->fp && std::ferror(f->fp))
+        return Finish(*f, io_error, n, event, apc, apc_ctx, iosb);
     if (write && n < len) return Finish(*f, 0xC000007F, n, event, apc, apc_ctx, iosb);  // disk full
     if (!write && len && !n) return Finish(*f, kEndOfFile, 0, event, apc, apc_ctx, iosb);
     return Finish(*f, kSuccess, n, event, apc, apc_ctx, iosb);
@@ -586,6 +599,7 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
     if (!f) return kInvalidHandle;
     std::lock_guard<std::mutex> lock(f->io);
     std::error_code ec;
+    if ((cls == 14 && len < 8) || (cls == 22 && len < 4)) return kInvalidParameter;
     uint64_t size = f->dir ? 0 : f->entry ? f->entry->size : fs::file_size(f->host, ec);
     if (f->fp) {
         std::fflush(f->fp);
@@ -617,6 +631,9 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
             IoStatus(iosb, kSuccess, 0x38);
             return kSuccess;
         case 22:  // FileModeInformation
+            W32(out, f->mode);
+            IoStatus(iosb, kSuccess, 4);
+            return kSuccess;
         case 16:
             IoStatus(iosb, kSuccess, 4);
             return kSuccess;
@@ -635,6 +652,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
     std::error_code ec;
     switch (cls) {
         case 14:  // position
+            if (len < 8 || int64_t(R64(in)) < 0) return kInvalidParameter;
             f->pos = R64(in);
             break;
         case 19:  // allocation: only a size below the end of file cuts it
@@ -753,6 +771,11 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
         LOG_FIRST(8, "NtQueryDirectoryFile: class %u", cls);
         return kInvalidParameter;
     }
+    ObjectRef completion = event ? FromHandle(event) : nullptr;
+    if (event && !completion) return kInvalidHandle;
+    if (completion && completion->type != ObjType::Event) return kObjectTypeMismatch;
+    ResetEvent(*f);
+    if (completion) ResetEvent(*completion);
     std::string pat = "*";
     if (mask) {
         pat = ReadAnsiString(mask);
@@ -775,14 +798,13 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
     }
     if (f->next >= (f->entry ? f->disc_entries.size() : f->entries.size())) {
         uint32_t status = f->next == 0 ? kNoSuchFile : kNoMoreFiles;
-        IoStatus(iosb, status, 0);
-        Complete(event, apc, apc_ctx, iosb);
-        return status;
+        return Finish(*f, status, 0, completion, apc, apc_ctx, iosb);
     }
-    size_t i = f->next++;
+    size_t i = f->next;
     std::string fname = f->entry ? f->disc_entries[i]->name : f->entries[i].path().filename().string();
     uint32_t need = 0x40 + uint32_t(fname.size());
-    if (len < need) return kBufferTooSmall;
+    if (len < need) return Finish(*f, kBufferTooSmall, 0, completion, apc, apc_ctx, iosb);
+    ++f->next;
     std::memset(HostPtr(out), 0, need);
     // times, sizes and attributes sit at the same place
     if (f->entry) FillNetworkInfo(out + 8, *f->disc_entries[i]);
@@ -794,9 +816,7 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
     W64(out + 0x30, alloc);
     W32(out + 0x3C, uint32_t(fname.size()));
     std::memcpy(HostPtr(out + 0x40), fname.data(), fname.size());
-    IoStatus(iosb, kSuccess, need);
-    Complete(event, apc, apc_ctx, iosb);
-    return kSuccess;
+    return Finish(*f, kSuccess, need, completion, apc, apc_ctx, iosb);
 }
 
 KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
@@ -820,12 +840,12 @@ KERNEL_EXPORT(195, NtDeleteFile, 1) {
 }
 
 KERNEL_EXPORT(198, NtFlushBuffersFile, 2) {
-    if (auto f = FileFromHandle(a[0])) {
-        std::lock_guard<std::mutex> lock(f->io);
-        if (f->fp) std::fflush(f->fp);
-    }
-    IoStatus(a[1], kSuccess, 0);
-    return kSuccess;
+    auto f = FileFromHandle(a[0]);
+    if (!f) return kInvalidHandle;
+    std::lock_guard<std::mutex> lock(f->io);
+    const uint32_t status = f->fp && std::fflush(f->fp) != 0 ? 0xC0000185u : kSuccess;
+    IoStatus(a[1], status, 0);
+    return status;
 }
 
 KERNEL_EXPORT(200, NtFsControlFile, 10) {
@@ -849,13 +869,20 @@ uint32_t DvdPassThrough(const Args& a) {
     constexpr uint32_t invalidDeviceRequest = 0xc0000010;
     const uint32_t iosb = a[4], input = a[6], inputSize = a[7], output = a[8], outputSize = a[9];
     if (iosb && !GuestBuffer(iosb, 8)) return kInvalidParameter;
-    auto complete = [&](uint32_t status, uint32_t bytes = 0) {
-        IoStatus(iosb, status, bytes);
-        return status;
-    };
-
     const auto file = FileFromHandle(a[0]);
-    if (!file) return complete(kInvalidHandle);
+    if (!file) {
+        IoStatus(iosb, kInvalidHandle, 0);
+        return kInvalidHandle;
+    }
+    std::lock_guard<std::mutex> lock(file->io);
+    const auto event = a[1] ? FromHandle(a[1]) : nullptr;
+    if (a[1] && !event) return kInvalidHandle;
+    if (event && event->type != ObjType::Event) return kObjectTypeMismatch;
+    ResetEvent(*file);
+    if (event) ResetEvent(*event);
+    auto complete = [&](uint32_t status, uint32_t bytes = 0) {
+        return Finish(*file, status, bytes, event, a[2], a[3], iosb);
+    };
     const Disc* disc = MountedDisc();
     if (!disc || file->entry != disc->Find(std::vector<std::string>{}))
         return complete(invalidDeviceRequest);

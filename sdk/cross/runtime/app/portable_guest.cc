@@ -112,7 +112,7 @@ std::string CacheKey(const fs::path& compiler, const Progress& progress) {
     if (!length || length >= exe.size()) throw std::runtime_error("Could not locate the runtime executable.");
     exe.resize(length);
 #else
-    fingerprint.Add("xber-cross-guest-elf-v1");
+    fingerprint.Add("xber-cross-guest-elf-v2");
     const fs::path exe = "/proc/self/exe";
 #endif
     fingerprint.Add(kImageSha1);

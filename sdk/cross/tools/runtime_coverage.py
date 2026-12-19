@@ -20,7 +20,9 @@ REVIEWS = {
         },
         'partial': {
             'HalReturnToFirmware': 'Supports exit and relaunch for images known to the host.',
-            'NtReadFile': 'Uses host mounts and the runtime I/O completion implementation.',
+            'NtReadFile': 'Inline completion. Explicit async offsets preserve the file cursor.',
+            'NtReadFileScatter': 'Uses the shared transfer path without all NT alignment checks.',
+            'NtWriteFileGather': 'Uses the shared transfer path without all NT alignment checks.',
             'NtWriteFile': 'Uses host mounts and the runtime I/O completion implementation.',
             'FscGetCacheSize': 'Returns mutable configuration for a simulated cache with no cached pages.',
         },
@@ -49,7 +51,9 @@ REVIEWS = {
             'IDirectSoundStream_SetEG': 'Software envelopes including release and stream completion.',
             'IDirectSoundBuffer_SetFilter': 'Approximates DLS2 low-pass, other modes bypass.',
             'CDirectSoundStream_SetFilter': 'Approximates DLS2 low-pass, other modes bypass.',
+            'IDirectSoundBuffer_SetNotificationPositions': 'Mixer position and stop events at source frame granularity.',
             'IDirectSoundBuffer_StopEx': 'Supports envelope release; scheduled stop timing remains unimplemented.',
+            'XInputSetState': 'Connected pad feedback completes inline. Physical motors depend on SDL and the device.',
             'XInputGetState': 'Supplies state through the runtime input device mapping.',
         },
         'stub': {
@@ -119,10 +123,16 @@ def inventory(sdk=SDK):
                         r'\bRegister(?:Export|Data)\((\d+),\s*"(\w+)"'):
             for match in re.finditer(pattern, content, re.MULTILINE):
                 ordinal = int(match[1])
+                declared = kernel.get(ordinal)
+                if not declared or declared['name'] != match[2] or 'source' in declared:
+                    raise ValueError(f'{path}: duplicate or inconsistent kernel ordinal {ordinal} ({match[2]})')
                 kernel[ordinal] = dict(entry('kernel', match[2], (path, content), match), ordinal=ordinal)
 
+    builds = {}
     for path in sorted((sdk / 'xdk').glob('*/signatures.toml')):
-        for name in tomllib.loads(path.read_text(encoding='utf-8')).get('symbols', {}):
+        for name, sig in tomllib.loads(path.read_text(encoding='utf-8')).get('symbols', {}).items():
+            if isinstance(sig, dict) and sig.get('len') and sig.get('hash'):
+                builds.setdefault(name, []).append(path.parent.name)
             hle[name] = entry('hle', name)
     for path in sorted((runtime / 'xdk').glob('*.cpp')):
         content = path.read_text(encoding='utf-8')
@@ -134,6 +144,8 @@ def inventory(sdk=SDK):
                 prefix = 'IDirectSoundBuffer' if match[3] == 'BUFFER' else 'CDirectSoundStream'
                 name = f'{prefix}_{match[4]}'
             hle[name] = entry('hle', name, (path, content), match)
+    for name, row in hle.items():
+        row['signature_builds'] = builds.get(name, [])
     return kernel, hle
 
 

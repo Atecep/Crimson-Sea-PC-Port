@@ -369,7 +369,7 @@ read only tracked files from that revision and preview the changes with rsync.
 ```bash
 set -euo pipefail
 test -z "$(git status --porcelain -- sdk/)"
-revision=27b8d65
+revision=4b81a68
 source_dir=../XBER-Cross
 commit=$(git -C "$source_dir" rev-parse --verify "$revision^{commit}")
 mkdir -p build
