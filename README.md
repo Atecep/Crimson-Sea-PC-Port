@@ -16,12 +16,6 @@ Powered by XBER-Cross and static recompilation. No emulator required. Bring your
 
 **[Download](https://github.com/Atecep/Crimson-Sea-PC-Port/releases) · [Installation](#installation) · [Known Issues](#current-status--known-issues) · [Report a Bug](https://github.com/Atecep/Crimson-Sea-PC-Port/issues)**
 
-## What’s new in v0.8.1
-
-- The Modern camera keeps the character in frame more consistently during circular movement and quick changes of direction. Manual rotation stays independent.
-- DirectSound 3D now applies directional audio and distance attenuation to sounds routed through 3D output buffers.
-- The XBER-Cross update changes how the renderer handles depth, face culling and synchronization between render targets.
-
 ## Key Features
 
 ### Enhanced Graphics
