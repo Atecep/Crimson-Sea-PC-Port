@@ -33,7 +33,7 @@ class ReleasePolicyTest(unittest.TestCase):
                     plan("workflow_dispatch", "build-and-draft-release", version)
 
     def test_draft_names_all_archives_with_validated_version(self):
-        for version in ("v0.8.0", "v1.2.3"):
+        for version in ("v0.8.0", "v0.8.1", "v1.2.3"):
             with self.subTest(version=version):
                 result = plan("workflow_dispatch", "build-and-draft-release", version,
                               project_version=version.removeprefix("v"))

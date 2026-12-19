@@ -16,6 +16,12 @@ Powered by XBER-Cross and static recompilation. No emulator required. Bring your
 
 **[Download](https://github.com/Atecep/Crimson-Sea-PC-Port/releases) · [Installation](#installation) · [Known Issues](#current-status--known-issues) · [Report a Bug](https://github.com/Atecep/Crimson-Sea-PC-Port/issues)**
 
+## What’s new in v0.8.1
+
+- The Modern camera keeps the character in frame more consistently during circular movement and quick changes of direction. Manual rotation stays independent.
+- DirectSound 3D now applies directional audio and distance attenuation to sounds routed through 3D output buffers.
+- The XBER-Cross update changes how the renderer handles depth, face culling and synchronization between render targets.
+
 ## Key Features
 
 ### Enhanced Graphics
@@ -87,11 +93,11 @@ Modern also offers a choice between a free camera and a camera that follows the 
 
 The first launch recompiles the game locally. Subsequent launches reuse the compiled module. Keep your ISO available.
 
-When updating, preserve your `assets/` and `userdata/` folders to retain the game image, saves, settings and compilation cache.
+**Upgrading from v0.8.0** — Extract the entire new package into a writable folder and keep your existing `assets/` and `userdata/` folders alongside the executable. The first launch of v0.8.1 automatically recompiles the game for the new runtime. Your saves and settings stay in place. You do not need to clear the cache manually.
 
 ### RecompLauncher
 
-Select your European (EU/PAL) game ISO through Easy Setup when prompted. Keep the ISO available for subsequent launches.
+Select your European (EU/PAL) game ISO through Easy Setup when prompted. Keep the ISO available for subsequent launches. When updating a managed installation manually, preserve `recompdata/` and the existing launcher profile.
 
 ### Supported Disc
 
@@ -110,7 +116,7 @@ Linux also requires the system C++ runtime, zlib and the Vulkan loader. A defini
 
 ## Current Status & Known Issues
 
-The Windows and Linux release packages have been tested successfully. The opening sections of the game and combat in Quest 01 have been tested on Linux. Full campaign compatibility is still to be verified.
+The v0.8.1 gameplay changes have been tested on Linux. Testing has covered the opening sections and combat in Quest 01. Full campaign compatibility is still to be verified.
 
 - Gameplay is capped at 60 FPS to preserve the original game timing.
 - Modern manual aim is stationary; normal firing supports movement.

@@ -79,7 +79,7 @@ if (Test-Path "$DependencySources/vulkan-headers") {
 }
 
 $readme = @'
-Crimson Sea – PC Port
+Crimson Sea – PC Port v0.8.1
 Native Vulkan PC Port for Windows and Linux
 Windows x64 portable package
 
@@ -88,6 +88,10 @@ Place your original supported Xbox game ISO in assets/.
 Open CrimsonSea.exe. The first launch prepares the game locally and shows
 progress. Esc or closing the preparation window cancels. Launch again to retry.
 Later launches reuse the module. Keep userdata/ with the folder when moving it.
+
+When upgrading from v0.8.0, keep assets/ and userdata/ and extract the
+complete new package. The first launch rebuilds the cached game code
+automatically. Saves and settings are preserved.
 
 Requires Windows 11 x64 and a Vulkan-capable GPU with a working Vulkan driver.
 No developer tools or Internet connection are needed at run time.

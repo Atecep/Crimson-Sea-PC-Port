@@ -1,4 +1,4 @@
-# Building Crimson Sea PC Port v0.8.0
+# Building Crimson Sea PC Port v0.8.1
 
 Run the commands below from the root of [Atecep/Crimson-Sea-PC-Port](https://github.com/Atecep/Crimson-Sea-PC-Port).
 The project uses the bundled XBER-Cross SDK in `sdk/cross/`. No sibling
@@ -12,11 +12,10 @@ checkout is needed to build the game.
 | Build and package portable Windows ZIP | [Windows portable host and ZIP](#build-the-windows-portable-host-and-zip) | Local ZIP |
 | Build both distribution packages or create a draft | [GitHub Actions](#distribution-through-github-actions) | Workflow artifacts or a draft release |
 
-**Validation status:** Linux builds, the local Windows static build
-(`build.bat`), and local Windows portable compilation and first-launch
-recompilation from the retail ISO have been validated locally. The v0.8.0
-GitHub Actions release packages for Linux and Windows have also been tested
-successfully. Full campaign compatibility remains to be verified.
+**Validation status:** The v0.8.1 changes have been tested on Linux. The
+previous v0.8.0 release packages were tested on Windows and Linux. Verify
+the new distribution archives on their target platforms before publishing.
+Full campaign compatibility remains to be verified.
 
 ## Build inputs
 
@@ -89,8 +88,8 @@ dependencies and resources. The Linux distribution job stages these separately.
 
 ## Local Windows x86-64 build
 
-Both the local static executable (`build.bat`) and the CI portable packager
-(`tools/ci/build-windows.ps1`) have been validated locally on Windows x64.
+Use `build.bat` for the static executable and `tools/ci/build-windows.ps1`
+for the portable package.
 
 ### Windows prerequisites
 
@@ -247,17 +246,17 @@ and select **Run workflow**. Choose the release branch and one operation.
 
 - **`build-only`** uploads artifacts for three days. The version is optional.
   If provided, it must match the CMake project version with a leading `v`.
-- **`build-and-draft-release`** requires a matching version such as `v0.8.0`.
+- **`build-and-draft-release`** requires a matching version such as `v0.8.1`.
   The workflow rejects an existing tag or release for that version. Only
   the draft job requests `contents: write` for the automatic token. Check
   that repository policies permit it. Publishing the draft is manual.
 
 The `windows_dxc` input selects `source` by default or `release-zip` for
-a verified upstream binary. The v0.8.0 draft includes these files.
+a verified upstream binary. The v0.8.1 draft includes these files.
 
-- `CrimsonSea-v0.8.0-linux-x86_64.tar.xz`
-- `CrimsonSea-v0.8.0-windows-x86_64.zip`
-- `CrimsonSea-v0.8.0-linux-gnu-sources.tar`
+- `CrimsonSea-v0.8.1-linux-x86_64.tar.xz`
+- `CrimsonSea-v0.8.1-windows-x86_64.zip`
+- `CrimsonSea-v0.8.1-linux-gnu-sources.tar`
 - `SHA256SUMS.txt`
 
 From the directory containing all four files, verify the three archives
@@ -289,7 +288,7 @@ archive names so the launcher can distinguish them from game packages.
 The GNU archive already uses `-gnu-sources.tar`.
 
 The launcher supports the extracted Linux TAR.XZ. Its guide also recommends
-an AppImage of the same folder for direct distribution. The v0.8.0 workflow
+an AppImage of the same folder for direct distribution. The v0.8.1 workflow
 uses TAR.XZ with an Ubuntu 22.04 baseline. It requires x86-64-v2, glibc 2.35
 or newer and a compatible Vulkan driver.
 
@@ -314,6 +313,22 @@ In Easy Setup, select your European game ISO and keep it available.
 The launcher places the image at `assets/Crimson Sea.iso`. The port prepares
 the game code on first launch and reuses the module while its cache key and
 file remain valid. Updating the host or compiler can trigger recompilation.
+
+### Portable ABI 2 and upgrades
+
+Version 0.8.1 uses portable ABI 2. The bundled snapshot is based on
+`4b81a68` with the DirectSound 3D changes from `f94b9e6` and the port's
+Windows adaptations. Build the host, recompiler, guest headers and
+platform-specific bridge together. Distribute the complete package without
+locally generated guest modules or cache files.
+
+The Linux cache key uses `xber-cross-guest-elf-v2`. Windows derives the
+PE key from `kPortableGuestAbi` and verifies the ABI when binding the DLL.
+Both keys include the game image identifier, host executable and compiler
+files. A v0.8.0 key triggers automatic recompilation on the first launch.
+Subsequent launches verify the key and module digest before loading
+`guest/guest.so` on Linux or `guest/guest-<hash>.dll` on Windows.
+No save or settings migration is required.
 
 ### Data and backups
 
