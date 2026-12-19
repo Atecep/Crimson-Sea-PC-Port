@@ -404,3 +404,31 @@ selection if the upstream layout has changed. Check both platforms with
 >   (defaulting to `XBER-CROSS` / `XBER-Cross`).
 >
 > Upstream these patches into XBER-Cross before the next SDK sync.
+
+### DirectSound 3D and SDK synchronization
+
+The bundled SDK keeps its base revision in `sdk/REVISION`. The DirectSound
+fix is also integrated on the SDK's `xber-cross` branch. When updating the
+snapshot, check that the selected revision includes both
+`cross/runtime/xdk/dsound.cpp` and `cross/runtime/audio/dsound_spatial.h`
+with 3D output routing and deferred updates.
+
+Crimson Sea sends mono voices to 3D mix-in buffers. The mixer applies the
+output buffer's spatial settings to its inputs. The game updates these
+settings with deferred calls, so the listener and voices must become
+audible together at `CommitDeferredSettings`. Run the standalone spatial
+tests from the port root.
+
+```bash
+mkdir -p build
+clang++ -std=c++20 -Isdk/cross/runtime tests/dsound_spatial.cpp -o build/test-spatial
+build/test-spatial
+```
+
+For a mixer check, set `XBE_AUDIO_CAPTURE` to an empty private directory
+and replay movement in the first mission. In `events.csv`, check mono voices
+with a nonzero output handle. Crimson Sea sets position and attenuation on
+the 3D mix-in buffer. Its inputs should have changing left/right gains
+(`g00`, `g01`) as the listener moves. Compare the sum of the captured voice
+samples multiplied by their gain matrices with `premix.f32` for complete
+pulls. The capture format is interleaved stereo float32 at 48 kHz.
