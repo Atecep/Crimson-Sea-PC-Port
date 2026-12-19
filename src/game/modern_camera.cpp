@@ -196,6 +196,13 @@ X86_FUNC(sub_0001BFE0) {
     const float behindYaw = std::atan2(dx, dz);
     const float defaultPitch = std::atan2(dy, std::max(horizDist, 0.01f));
 
+    // Native framing follows the actor's heading. Keep it for camera setup,
+    // recenter and lock-on, but don't feed its lateral swings into free orbit.
+    const uint32_t actor = kernel::R32(camCtrl + 0x350u);
+    const bool freeFollow = actor && !kbm_input::IsModernLockOnActive();
+    const float pivotX = freeFollow ? ReadF32(actor + 0x48u) : atX;
+    const float pivotZ = freeFollow ? ReadF32(actor + 0x50u) : atZ;
+
     if (!s_initialized) {
         s_yaw = behindYaw;
         s_pitch = defaultPitch;
@@ -205,9 +212,9 @@ X86_FUNC(sub_0001BFE0) {
         s_aim_camera = 0;
         s_current_dist = origDist;
         s_base_pitch = defaultPitch;
-        s_smooth_at_x = atX;
+        s_smooth_at_x = pivotX;
         s_smooth_at_y = atY;
-        s_smooth_at_z = atZ;
+        s_smooth_at_z = pivotZ;
         s_initialized = true;
     } else {
         // Recover from wall-clipped initialization, but cap upward growth at Classic's
@@ -218,24 +225,30 @@ X86_FUNC(sub_0001BFE0) {
         }
         s_base_pitch = defaultPitch;
 
-        const float adx = atX - s_smooth_at_x;
+        const float adx = pivotX - s_smooth_at_x;
         const float ady = atY - s_smooth_at_y;
-        const float adz = atZ - s_smooth_at_z;
+        const float adz = pivotZ - s_smooth_at_z;
         const float jumpDistSq = adx * adx + ady * ady + adz * adz;
         const float snapDist = std::max(100.0f, origDist * 1.5f);
         if (jumpDistSq > snapDist * snapDist) {
             // Snap across large teleports or scene cuts.
-            s_smooth_at_x = atX;
+            s_smooth_at_x = pivotX;
             s_smooth_at_y = atY;
-            s_smooth_at_z = atZ;
+            s_smooth_at_z = pivotZ;
         } else {
-            // Smoothly follow the character pivot so turning sideways/backward/diagonally
-            // does not jerk the camera, while keeping yaw/pitch input direct.
-            constexpr float kFollowHorizAlpha = 0.22f;
-            constexpr float kFollowVertAlpha = 0.25f;
-            s_smooth_at_x += adx * kFollowHorizAlpha;
-            s_smooth_at_y += ady * kFollowVertAlpha;
-            s_smooth_at_z += adz * kFollowHorizAlpha;
+            // Bound the lag radially so diagonals and circles have the same
+            // framing budget. Tighten it as walls shorten the orbit.
+            float horizontalAlpha = 0.22f;
+            if (freeFollow) {
+                const float error = std::hypot(adx, adz);
+                const float maxLag = 0.08f * s_current_dist;
+                horizontalAlpha = 0.40f;
+                if (error > maxLag)
+                    horizontalAlpha = std::max(horizontalAlpha, 1.0f - maxLag / error);
+            }
+            s_smooth_at_x += adx * horizontalAlpha;
+            s_smooth_at_y += ady * 0.25f;
+            s_smooth_at_z += adz * horizontalAlpha;
         }
     }
 
@@ -285,7 +298,7 @@ X86_FUNC(sub_0001BFE0) {
         }
     }
 
-    s_orbit_actor = kernel::R32(camCtrl + 0x350u);
+    s_orbit_actor = actor;
     s_orbit_yaw = s_yaw;
     s_pitch = std::clamp(s_pitch + pitchDelta, kMinPitch, kMaxPitch);
 
