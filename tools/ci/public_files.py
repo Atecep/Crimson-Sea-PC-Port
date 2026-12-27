@@ -8,6 +8,9 @@ ICONS = {name: digest for digest, name in (
     line.split("  ", 1) for line in Path(__file__).with_name("icons.sha256").read_text().splitlines()
 )}
 FILES = {
+    "compiler/include/audio/apu_window.h": "sdk/cross/runtime/audio/apu_window.h",
+    "compiler/portable_guest_module.cc": "sdk/cross/runtime/app/portable_guest_module.cc",
+    "compiler/include/app/portable_guest_abi.h": "sdk/cross/runtime/app/portable_guest_abi.h",
     "LICENSES/CrimsonSea-MIT.txt": "LICENSE",
     "LICENSES/CrimsonSea-THIRD-PARTY.md": "THIRD_PARTY_NOTICES.md",
     "recomplauncher.json": "recomplauncher.json",

@@ -56,15 +56,17 @@ def validate(tools):
             if recognized[table].get(name) != address:
                 raise ValueError(f"{name}: scanner disagrees with the verified address {address:#x}")
 
-    # The scanner reports observed register use, but it does not infer API argument order.
+    # The scanner propagates reviewed ABI locations from signed functions.
+    scanned_abi = recognized.get("abi", {})
+    for name, locations in scanned_abi.items():
+        if expected["abi"].get(name) != locations:
+            raise ValueError(f"{name}: scanner ABI differs from the reviewed mapping")
     abi = "".join(
         f'{name} = [{", ".join(f"{location!r}" for location in locations)}]\n'
-        for name, locations in expected["abi"].items()
+        for name, locations in expected["abi"].items() if name not in scanned_abi
     )
     config = scratch / "game.toml"
     scanner_output = scan.read_text(encoding="utf-8")
-    if recognized.get("abi"):
-        raise ValueError("Scanner produced ABI entries requiring manual review")
     extra_funcs = expected.get("functions", {})
     if extra_funcs:
         func_rows = "".join(f'"{addr}" = {name!r}\n' for addr, name in extra_funcs.items())
@@ -90,7 +92,14 @@ def validate(tools):
     if not private.exists():
         shutil.copyfile(signatures, private)
     elif private.read_bytes() != signatures.read_bytes():
-        raise ValueError(f"{private} differs from regenerated signatures. Existing file preserved.")
+        # Signatures from the previous SDK omit the optional ABI locations.
+        existing = read_toml(private)
+        for name, signature in signed["symbols"].items():
+            if "abi" in signature and "abi" not in existing["symbols"].get(name, {}):
+                if signature["abi"] == expected["abi"].get(name):
+                    del signature["abi"]
+        if existing != signed:
+            raise ValueError(f"{private} differs from regenerated signatures. Existing file preserved.")
     print(f"Verified {len(expected['symbols'])} functions and {len(expected['data'])} data references.")
     print(f"Verified configuration: {config}")
 

@@ -314,18 +314,20 @@ The launcher places the image at `assets/Crimson Sea.iso`. The port prepares
 the game code on first launch and reuses the module while its cache key and
 file remain valid. Updating the host or compiler can trigger recompilation.
 
-### Portable ABI 2 and upgrades
+### Portable ABI 4 and upgrades
 
-Version 0.8.1 uses portable ABI 2. The bundled snapshot is based on
-`4b81a68` with the DirectSound 3D changes from `f94b9e6` and the port's
-Windows adaptations. Build the host, recompiler, guest headers and
-platform-specific bridge together. Distribute the complete package without
-locally generated guest modules or cache files.
+The bundled SDK uses XBER-Cross `023a00c`. Build the host, recompiler,
+guest headers and platform-specific bridge together. Both packages require
+`compiler/portable_guest_module.cc`, `compiler/include/app/portable_guest_abi.h`
+and `compiler/include/audio/apu_window.h`. Copy the generated
+`CrimsonSea_portable_metadata/insn_hooks.inc` into `compiler/`.
+Crimson Sea declares no instruction hooks. The manifest contains the zero
+hash and macro defaults. Distribute the complete package without locally
+generated guest modules or cache files.
 
-The Linux cache key uses `xber-cross-guest-elf-v2`. Windows derives the
-PE key from `kPortableGuestAbi` and verifies the ABI when binding the DLL.
+Linux and Windows derive the ELF and PE keys from `kPortableGuestAbi`.
 Both keys include the game image identifier, host executable and compiler
-files. A v0.8.0 key triggers automatic recompilation on the first launch.
+files. An ABI 2 key triggers automatic recompilation on the first launch.
 Subsequent launches verify the key and module digest before loading
 `guest/guest.so` on Linux or `guest/guest-<hash>.dll` on Windows.
 No save or settings migration is required.
@@ -384,7 +386,7 @@ read only tracked files from that revision and preview the changes with rsync.
 ```bash
 set -euo pipefail
 test -z "$(git status --porcelain -- sdk/)"
-revision=4b81a68
+revision=023a00c
 source_dir=../XBER-Cross
 commit=$(git -C "$source_dir" rev-parse --verify "$revision^{commit}")
 mkdir -p build
@@ -409,16 +411,14 @@ Review license, dependency and first-launch file changes. Adjust the archive
 selection if the upstream layout has changed. Check both platforms with
 `build-only` before preparing a release.
 
-> **Local Windows SDK patches:**
-> - [boot.cpp](sdk/cross/runtime/kernel/boot.cpp) adds `#undef CreateSymbolicLink`
->   after `#include <windows.h>` so Windows builds with `UNICODE` defined do not
->   expand `kernel::CreateSymbolicLink` to `CreateSymbolicLinkW`.
-> - [app.h](sdk/cross/runtime/app/app.h) and
->   [portable_guest.cc](sdk/cross/runtime/app/portable_guest.cc) add optional
->   `GameInfo::preparation_header` and `GameInfo::preparation_title` fields
->   (defaulting to `XBER-CROSS` / `XBER-Cross`).
->
-> Upstream these patches into XBER-Cross before the next SDK sync.
+The SDK now includes the Windows `CreateSymbolicLink` macro guard and
+the `GameInfo::preparation_header` and `GameInfo::preparation_title` fields.
+Keep the title-specific values in `src/game/game_info.cpp`.
+
+The bundled copy has one local fix in `xdk/d3d8.cpp`. When updating,
+check that `DrawPushArrays` assigns the DMA address to `Stream::data`
+and the declaration type to `Stream::type`, leaving `offset` at zero.
+The positional initializer in `023a00c` crashes during mission loading.
 
 ### DirectSound 3D and SDK synchronization
 

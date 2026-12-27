@@ -69,7 +69,12 @@ void Load() {
     s.width = t["width"].value_or(s.width);
     s.height = t["height"].value_or(s.height);
     s.render_percent = t["render_percent"].value_or(s.render_percent);
-    s.fps_cap = t["fps_cap"].value_or(s.fps_cap);
+    const int64_t raw_cap = t["fps_cap"].value_or(int64_t(s.fps_cap));
+    s.fps_cap = raw_cap < 0 ? kDefaultFpsCap : NormalizeFpsCap(uint32_t(std::min<int64_t>(raw_cap, kMaxFpsCap)));
+    if (raw_cap != int64_t(s.fps_cap))
+        LOGW("settings: fps_cap=%lld is outside allowed {30, 60, 120}, using %u", (long long)raw_cap, s.fps_cap);
+    s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
+    s.pause_on_focus_loss = t["pause_on_focus_loss"].value_or(s.pause_on_focus_loss);
     s.vsync = t["vsync"].value_or(s.vsync);
     s.aniso = std::clamp(t["anisotropic_filtering"].value_or(s.aniso), 0u, 16u);
     s.sharpening_percent = std::min(t["sharpening_percent"].value_or(s.sharpening_percent), 100u);
@@ -100,7 +105,9 @@ toml::table Table() {
                   {"width", int64_t(s.width)},
                   {"height", int64_t(s.height)},
                   {"render_percent", int64_t(s.render_percent)},
-                  {"fps_cap", int64_t(s.fps_cap)},
+                  {"fps_cap", int64_t(NormalizeFpsCap(s.fps_cap))},
+                  {"colour_blind", int64_t(std::min(s.colour_blind, 3u))},
+                  {"pause_on_focus_loss", s.pause_on_focus_loss},
                   {"vsync", s.vsync},
                   {"anisotropic_filtering", int64_t(s.aniso)},
                   {"sharpening_percent", int64_t(s.sharpening_percent)},
@@ -111,11 +118,14 @@ toml::table Table() {
                   {"hdr", s.hdr},
                   {"hdr_paper_white", int64_t(s.hdr_paper_white)},
                   {"hdr_peak", int64_t(s.hdr_peak)}};
+    // A game setting under a runtime key overrides the runtime default.
     for (const Option& o : kGame.options) {
-        if (o.flag) t.insert(o.key, *o.flag);
-        else t.insert(o.key, int64_t(*o.value));
+        if (o.flag) t.insert_or_assign(o.key, *o.flag);
+        else t.insert_or_assign(o.key, int64_t(*o.value));
     }
-    if (kGame.save) kGame.save(&t);
+    toml::table game;
+    if (kGame.save) kGame.save(&game);
+    for (const auto& [key, value] : game) t.insert_or_assign(key, value);
     return t;
 }
 

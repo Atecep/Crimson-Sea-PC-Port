@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "app/app.h"
+#include "audio/apu_window.h"
 #include "kernel/kernel.h"
 
 #ifdef _WIN32
@@ -108,6 +109,7 @@ static xbe::Image g_xbe;
 bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::string& game_dir, const std::string& data_dir) {
     if (!mem::Init()) return false;
     g_base = mem::Base();
+    if (!apu::InitWindow()) return false;
 
     std::string err;
     if (!g_xbe.Parse(std::move(xbe), err)) {

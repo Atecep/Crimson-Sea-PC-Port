@@ -257,8 +257,8 @@ public:
     void SyncLate(uint32_t data, uint32_t size) override {
         if (!inner_->DeliverLate(data, size)) {
             if (diag::Perf()) LOG_FIRST(16, "render thread: no finished copy of %08X for a NOOVERWRITE lock, reading it back now", data);
-            written_.insert(data);
-            ReadBack(data, true, size);
+            // guest memory is current for a surface the GPU never drew; preserve Cross's written_ semantics
+            if (written_.count(data)) ReadBack(data, true, size);
         }
         Cmd c{Op::RecordLate};
         c.a = data;

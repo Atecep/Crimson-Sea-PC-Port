@@ -46,7 +46,7 @@ def validate(archive_path, title, llvm_readobj, coff_dir=None, source_dxc=None):
         | CRT | {"compiler/" + dll for dll in CRT}
     )
     required = (
-        {"README.txt",
+        {"README.txt", "compiler/insn_hooks.inc",
          "LICENSES/PROVENANCE.txt", "LICENSES/SDL3.txt", "LICENSES/SDK-THIRD-PARTY.txt"}
         | set(public) | {"LICENSES/LLVM.txt"}
         | {"compiler/freestanding/" + name for name in FREESTANDING}
@@ -55,8 +55,7 @@ def validate(archive_path, title, llvm_readobj, coff_dir=None, source_dxc=None):
     if windows:
         required |= ((pe_payload - {"dxil.dll"}) | {"compiler/lib/" + name for name in IMPORTS}
                      | {"compiler/guest.def", "compiler/guest_hook_list.inc", "compiler/guest_hook_defines.h",
-                        "compiler/portable_guest_crt.cc", "compiler/portable_guest_module.cc",
-                        "compiler/include/app/portable_guest_abi.h", "LICENSES/BUILD-INPUTS.txt",
+                        "compiler/portable_guest_crt.cc", "LICENSES/BUILD-INPUTS.txt",
                         "LICENSES/SDK.txt", "LICENSES/LLVM.txt", "LICENSES/DXC.txt",
                         "LICENSES/DXC-ThirdPartyNotices.txt", "LICENSES/ImGui.txt",
                         "LICENSES/Vulkan-Headers.md", "LICENSES/Vulkan-Headers-Apache-2.0.txt",
@@ -161,6 +160,11 @@ def validate(archive_path, title, llvm_readobj, coff_dir=None, source_dxc=None):
                             raise ValueError(f"COFF archive does not match the build output: {name}")
                     else:
                         text = content.read(2 * 1024 * 1024 + 1)
+                        if name == "compiler/insn_hooks.inc" and (
+                            b"#define XBE_INSN_HOOK_HASH 0x0000000000000000ULL" not in text.splitlines()
+                            or re.search(rb"(?m)^XBE_INSN_HOOK_(VOID|BOOL)\(", text)
+                        ):
+                            raise ValueError("Expected an empty Crimson Sea instruction hook manifest")
                         if len(text) > 2 * 1024 * 1024 or b"\0" in text or text.startswith(b"XBEH"):
                             raise ValueError(f"Unexpected non-text payload: {name}")
             if not windows:

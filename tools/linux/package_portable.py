@@ -225,6 +225,7 @@ def main():
             dest = stage / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
+        copy(build / "CrimsonSea_portable_metadata/insn_hooks.inc", compiler / "insn_hooks.inc")
         for source, dest in {
             linux / "audio/apu_clock.h": compiler / "include/audio/apu_clock.h",
             linux / "cpu/x86_context.h": compiler / "include/cpu/x86_context.h",

@@ -21,11 +21,21 @@ namespace app {
 
 enum class DisplayMode : uint32_t { Fullscreen, Borderless, Windowed };
 
+inline constexpr uint32_t kDefaultFpsCap = 60, kMaxFpsCap = 120;
+// Allowed FPS caps: 30, 60, 120 (0 / legacy unlimited maps to 120).
+constexpr uint32_t NormalizeFpsCap(uint32_t cap) {
+    if (cap == 0 || cap > 60) return 120;
+    if (cap <= 30) return 30;
+    return 60;
+}
+
 struct Settings {
     DisplayMode display_mode = DisplayMode::Borderless;
     uint32_t width = 0, height = 0;  // 0 is the desktop mode
     uint32_t render_percent = 100;   // of the output height
-    uint32_t fps_cap = 60;           // 0 unlimited
+    uint32_t fps_cap = kDefaultFpsCap;  // allowed caps: 30, 60, 120
+    uint32_t colour_blind = 0;          // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
+    bool pause_on_focus_loss = false;   // pause guest, clock and audio when unfocused (except active net session)
     bool vsync = true;
     uint32_t sharpening_percent = 0;
     bool smaa = false;
@@ -187,13 +197,24 @@ struct GameInfo {
     // Optional title hook for host Hor+ widening aspect (0 = preserve guest aspect) and WVP row0 constant.
     float (*host_aspect)() = nullptr;
     int hor_plus_vsc_row = -1;
+    // The title handles viewport projection itself. Leave its uploaded shader constants intact.
+    bool preserve_guest_vs_constants = false;
     // Run SMAA / FidelityFX CAS on the swap surface right before Present when enabled.
     bool post_process_on_swap = false;
-    // Optional branding for the portable first-launch preparation window (defaults to XBER-Cross).
+    // Optional 3x3 linear-space colour matrix on presented frame; null uses Settings::colour_blind.
+    bool (*frame_colour)(float m[9]) = nullptr;
+    // Optional console language callback (XC_LANGUAGE id); null uses default English.
+    uint32_t (*language)() = nullptr;
+    // Optional hard disk folder override; null uses default.
+    const wchar_t* hdd = nullptr;
+    // Optional portable preparation UI branding; null or empty uses SDK defaults.
     const char* preparation_header = nullptr;
     const char* preparation_title = nullptr;
 };
 extern const GameInfo kGame;
+
+// Pauses guest execution, clock and audio when Settings::pause_on_focus_loss is enabled and window is unfocused.
+void WaitForFocus();
 
 // sleeps out the rest of the frame for the fps cap
 void Pace();

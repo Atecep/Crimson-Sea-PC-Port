@@ -235,6 +235,14 @@ void MarkRecording() {
     if (g_record.is_open()) LOGR("input: marked frame %zu", g_frame);
 }
 
+bool AnyController() {
+    std::lock_guard lock(g_lock);
+    if (!g_sdl) return false;
+    for (SDL_Gamepad* pad : g_pads)
+        if (pad) return true;
+    return SDL_HasGamepad();
+}
+
 bool Connected(int port) {
     if (port < 0 || port >= 4) return false;
     if (g_movie == MovieMode::Off) {

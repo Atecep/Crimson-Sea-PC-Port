@@ -18,6 +18,11 @@ class AssetsDirectoryTest(unittest.TestCase):
     def test_public_inputs(self):
         files = public_files()
         self.assertTrue(ICONS.keys() <= files.keys())
+        self.assertTrue({
+            "compiler/portable_guest_module.cc",
+            "compiler/include/app/portable_guest_abi.h",
+            "compiler/include/audio/apu_window.h",
+        } <= files.keys())
         self.assertFalse(any("signatures" in name for name in files))
         stub = tomllib.loads(files["compiler/config/game.toml"].decode())
         self.assertEqual(stub["includes"], ["crimson-sea.toml"])

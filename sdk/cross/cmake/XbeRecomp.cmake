@@ -88,7 +88,7 @@ add_executable(xbe_recomp IMPORTED)
 set_target_properties(xbe_recomp PROPERTIES IMPORTED_LOCATION ${XBE_RECOMP_HOST})
 else()
 # x86 to C++ recompiler
-file(GLOB XBE_RECOMP_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/tools/recomp/*.cpp)
+file(GLOB XBE_RECOMP_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/tools/recomp/*.cpp ${XBE_SDK_DIR}/runtime/kernel/ordinals.cpp)
 add_executable(xbe_recomp ${XBE_RECOMP_SOURCES})
 target_include_directories(xbe_recomp PRIVATE ${XBE_SDK_DIR}/runtime ${XBE_SDK_DIR}/tools/recomp)
 target_compile_definitions(xbe_recomp PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -110,11 +110,8 @@ set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
 
 file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
-if(WIN32)
-    # On Windows, splash.cpp uses WIC, so image_decode.cpp is not needed
-    list(REMOVE_ITEM XBE_RUNTIME_SOURCES ${XBE_SDK_DIR}/runtime/app/image_decode.cpp)
-else()
-    find_package(ZLIB REQUIRED)  # runtime/app/image_decode.cpp: the splash PNG decoder
+if(NOT WIN32)
+    find_package(ZLIB REQUIRED)  # runtime/app/image_decode.cpp: Linux PNG decoder (Windows uses WIC)
 endif()
 find_package(Vulkan QUIET)
 set(XBE_LOCAL_VULKAN "${CMAKE_CURRENT_SOURCE_DIR}/out/deps-src/vulkan")
@@ -328,12 +325,12 @@ function(add_xbe_portable portable config sha1 game_dir)
     file(GLOB layout_files CONFIGURE_DEPENDS "${XBE_XDK_DIR}/*/layout.toml")
     get_filename_component(config_dir "${config}" DIRECTORY)
     file(GLOB_RECURSE title_configs CONFIGURE_DEPENDS "${config_dir}/*.toml")
-    add_custom_command(OUTPUT ${metadata}/image_symbols.h
+    add_custom_command(OUTPUT ${metadata}/image_symbols.h ${metadata}/insn_hooks.inc
         COMMAND xbe_recomp "${config}"
             --xdk "${XBE_XDK_DIR}" --image-symbols-only "${metadata}"
         DEPENDS xbe_recomp "${config}" ${title_configs} ${layout_files}
         VERBATIM)
-    target_sources(${host} PRIVATE ${metadata}/image_symbols.h)
+    target_sources(${host} PRIVATE ${metadata}/image_symbols.h ${metadata}/insn_hooks.inc)
     xbe_configure_host(${host})
     target_include_directories(${host} BEFORE PRIVATE ${metadata})
     target_include_directories(${host} PRIVATE "${sdl3_SOURCE_DIR}/src/render")
@@ -353,12 +350,12 @@ function(add_xbe_portable portable config sha1 game_dir)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
         COMMAND ${CMAKE_COMMAND} -DNM=${guest_nm} -DOBJECT_LIST=${objects} -DOUTPUT=${bridge} ${bridge_args}
             -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GuestBridge.cmake
-        DEPENDS ${host} $<TARGET_OBJECTS:${host}> ${objects}
+        DEPENDS ${host} $<TARGET_OBJECTS:${host}> ${objects} ${metadata}/insn_hooks.inc
             ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GuestBridge.cmake
         VERBATIM)
     add_executable(${portable} ${ARGN} ${bridge})
     target_link_libraries(${portable} PRIVATE ${host})
-    target_include_directories(${portable} PRIVATE ${XBE_SDK_DIR}/runtime)
+    target_include_directories(${portable} PRIVATE ${XBE_SDK_DIR}/runtime ${metadata})
     if(WIN32)
         target_sources(${portable} PRIVATE ${bridge_files})
         target_include_directories(${portable} PRIVATE ${support})
