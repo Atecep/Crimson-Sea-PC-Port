@@ -244,9 +244,13 @@ struct State {
     static constexpr size_t kBlock = 64, kDirtyWords = 12;
     struct Dirty {
         std::array<std::atomic<uint64_t>, kDirtyWords> words;
+        // Local to the worker's state. Copies and direct rendering use zero
+        // to request a full comparison instead of trusting a revision.
+        uint64_t vertexRevision = 0;
         Dirty() { All(); }
         Dirty(const Dirty&) { All(); }
         Dirty& operator=(const Dirty&) {
+            vertexRevision = 0;
             All();
             return *this;
         }

@@ -462,6 +462,8 @@ private:
         std::vector<VkDeviceMemory> uploadFlushMems;
         uint64_t used = 0; VkDescriptorPool pool = VK_NULL_HANDLE; uint32_t sets = 0; uint64_t gen = 0;
         std::unordered_map<DrawSetKey, VkDescriptorSet, DrawSetHash> drawSets;
+        // Map nodes survive rehash. Drop the shortcut when the pool is reset.
+        const decltype(drawSets)::value_type* recentSet = nullptr;
         VkSemaphore imageAvailable = VK_NULL_HANDLE;
         std::vector<TargetFramebuffer> framebuffers;
         std::vector<std::function<void()>> garbage;
@@ -469,9 +471,12 @@ private:
     struct Alloc { VkBuffer buffer = VK_NULL_HANDLE; uint64_t off = 0; uint8_t* cpu = nullptr; };
     struct DrawUniforms {
         decltype(State::vsc) vertex{};
-        DrawConstants draw{};
-        Alloc vertexAlloc, drawAlloc;
+        // Keep both sides of alternating passes without overwriting GPU data.
+        DrawConstants draw[2]{};
+        Alloc vertexAlloc, drawAlloc[2];
+        unsigned current = 0;
         uint64_t generation = 0;
+        uint64_t vertexRevision = 0;
         float horScale = 1.0f;
     } uniforms_;
     struct Late {
@@ -559,7 +564,7 @@ private:
     bool EnsureSmaaResources(uint32_t w, uint32_t h);
     void RunSmaa(Target& target);
     void RunCas(Target& target, float sharpness);
-    VkSampler GetSampler(const VkSamplerCreateInfo& ci, unsigned slot, const float* customBorder = nullptr);
+    VkSampler GetSampler(const VkSamplerCreateInfo& ci, const float* customBorder = nullptr);
     VkSampler StageSamplerFor(const State& s, int i, const DrawTextures& stages, bool clampCoords);
     bool BindStageTextures(const State& s, DrawTextures& stages);
     VkImageView BindTexture(const State& s, int stage, DrawTextures& stages);
@@ -582,6 +587,8 @@ private:
     void EndPass();
     VkImageView activeColor_ = VK_NULL_HANDLE, activeDepth_ = VK_NULL_HANDLE;
     bool targetPassActive_ = false;
+    VkDescriptorSet activeSet_ = VK_NULL_HANDLE;
+    uint32_t activeVertexOffset_ = 0, activeDrawOffset_ = 0;
     VkPipeline activeDrawPipeline_ = VK_NULL_HANDLE;
     VkBuffer activeIndexBuffer_ = VK_NULL_HANDLE;
     VkIndexType activeIndexType_ = VK_INDEX_TYPE_UINT16;
@@ -679,17 +686,26 @@ private:
     // the next bind retries it instead of caching the failure.
     std::unordered_set<uint64_t> failedModules_;
     std::unordered_map<uint64_t, uint64_t> shaderSrc_;
+    // Successful pipelines and modules live for the lifetime of the device.
+    PsoKey lastPipelineKey_{};
+    VkPipeline lastPipeline_ = VK_NULL_HANDLE;
+    PixelKey lastPixelKey_{};
+    VkShaderModule lastPixel_ = VK_NULL_HANDLE;
+    uint64_t lastPixelHash_ = 0;
     std::unordered_map<uint64_t, VkPipeline> pipelines_, blitPipelines_;
     std::unordered_map<uint64_t, VkRenderPass> passes_;
     std::unordered_map<uint64_t, VkSampler> samplers_;
-    // Each guest stage and each fixed blit sampler has its own recent key.
+    struct SamplerKey {
+        std::array<uint32_t, kTssMaxMipLevel + 1> filtering;
+        uint32_t border, anisotropy, comparison;
+        bool clamp, overlay;
+        bool operator==(const SamplerKey&) const = default;
+    };
     struct RecentSampler {
-        VkSamplerCreateInfo info{};
-        bool hasCustom = false;
-        float custom[4] = {};
+        SamplerKey key{};
         VkSampler sampler = VK_NULL_HANDLE;
     };
-    std::array<RecentSampler, 6> recentSamplers_{};
+    std::array<RecentSampler, 4> recentSamplers_{};
     std::unordered_multimap<uint64_t, Target> targets_;
     uint64_t surfaceVersion_ = 0;
     uint64_t writeSeq_ = 0;
@@ -968,7 +984,7 @@ void VulkanBackend::EnsureRecording() {
     Frame& f = Cur();
     // Entry points and synchronous submissions establish retirement before a segment is opened.
     assert(!f.fencePending && !syncFailed_.load(std::memory_order_relaxed));
-    vkResetCommandBuffer(f.cmd, 0); vkResetDescriptorPool(device_, f.pool, 0); f.used = 0; f.sets = 0; f.drawSets.clear(); f.gen = ++segmentGen_; f.uploadFlushMems.clear();
+    vkResetCommandBuffer(f.cmd, 0); vkResetDescriptorPool(device_, f.pool, 0); f.used = 0; f.sets = 0; f.recentSet = nullptr; f.drawSets.clear(); f.gen = ++segmentGen_; f.uploadFlushMems.clear();
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(f.cmd, &bi); recording_ = true;
     if (timingQueries_) {
@@ -1928,16 +1944,10 @@ void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
     }
     sh.ps = CompileModule(PixelHlsl(pk), "main", true, sh.ph); shaderSrc_[sh.pkey ^ kSalt] = sh.ph;
 }
-VkSampler VulkanBackend::GetSampler(const VkSamplerCreateInfo& ci, unsigned slot, const float* customBorder) {
+VkSampler VulkanBackend::GetSampler(const VkSamplerCreateInfo& ci, const float* customBorder) {
     const bool hasCustom = customBorder != nullptr;
-    auto& recent = recentSamplers_[slot];
-    if (recent.sampler && recent.hasCustom == hasCustom &&
-        std::memcmp(&recent.info, &ci, sizeof(ci)) == 0 &&
-        (!hasCustom || std::memcmp(recent.custom, customBorder, sizeof(recent.custom)) == 0))
-        return recent.sampler;
-
     uint64_t key = Hash(&ci, sizeof(ci));
-    if (hasCustom) key = Hash(customBorder, sizeof(recent.custom), key);
+    if (hasCustom) key = Hash(customBorder, 4 * sizeof(float), key);
     auto [it, inserted] = samplers_.try_emplace(key, VK_NULL_HANDLE);
     if (inserted) {
         VkSamplerCreateInfo info = ci;
@@ -1951,15 +1961,14 @@ VkSampler VulkanBackend::GetSampler(const VkSamplerCreateInfo& ci, unsigned slot
 #endif
         vkCreateSampler(device_, &info, nullptr, &it->second);
     }
-    std::memcpy(&recent.info, &ci, sizeof(ci));
-    recent.hasCustom = hasCustom;
-    if (hasCustom) std::memcpy(recent.custom, customBorder, sizeof(recent.custom));
-    recent.sampler = it->second;
-    return recent.sampler;
+    return it->second;
 }
 VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkShaderModule ps) {
+    if (lastPipeline_ && std::memcmp(&k, &lastPipelineKey_, sizeof(k)) == 0) return lastPipeline_;
+    std::memcpy(&lastPipelineKey_, &k, sizeof(k));
+    lastPipeline_ = VK_NULL_HANDLE;
     uint64_t h = PipelineHash(k);
-    auto it = pipelines_.find(h); if (it != pipelines_.end()) return it->second;
+    auto it = pipelines_.find(h); if (it != pipelines_.end()) return lastPipeline_ = it->second;
     VkVertexInputAttributeDescription attrs[16]; VkVertexInputBindingDescription binds[16];
     uint32_t na = 0, nb = 0;
     for (uint32_t r = 0; r < 16; r++) {
@@ -2041,7 +2050,7 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkS
         ++g_vkPerf.psos;
         pipelineCacheDirty_ = true;
     }
-    pipelines_[h] = pipe; return pipe;
+    pipelines_[h] = lastPipeline_ = pipe; return pipe;
 }
 VkPipeline VulkanBackend::EnsureBlitPipeline(VkFormat rtv, bool over, bool depthWrite, bool swap, uint32_t clearMask, bool packDepth, bool colour) {
     uint64_t key = (uint64_t(colour) << 62) | (uint64_t(packDepth) << 63) | (uint64_t(clearMask) << 35) | (uint64_t(rtv) << 3) | (over ? 1 : 0) | (depthWrite ? 2 : 0) | (swap ? 4 : 0);
@@ -2575,6 +2584,33 @@ bool VulkanBackend::BindStageTextures(const State& s, DrawTextures& stages) {
 VkSampler VulkanBackend::StageSamplerFor(const State& s, int i, const DrawTextures& stages, bool clampCoords) {
     const auto& t = s.tss[size_t(i)];
     auto lin = [](uint32_t f) { return f >= 2; };
+    bool anisoWanted = t[kTssMinFilter] == 3 || t[kTssMagFilter] == 3;
+    uint32_t an = anisoWanted ? std::max<uint32_t>(t[kTssMaxAnisotropy], 1) : 1;
+    const uint32_t mode = (s.rs[kRsPsTextureModes] >> (i * 5)) & 31;
+    const auto& texture = stages.desc[i];
+    const bool ordinaryTexture = stages.hasDesc[i] && !stages.rt[i] && !stages.scaledOverlay[i] &&
+        stages.info[i].kind == kTex2D && !stages.info[i].shadow && !texture.linear &&
+        texture.levels > 1 && (!s.ps || mode == 1 || mode == 2);
+    if (!anisoWanted && s.world_anisotropy == UINT32_MAX && app::Get().aniso &&
+        lin(t[kTssMinFilter]) && t[kTssMipFilter] && !stages.info[i].shadow)
+        an = app::Get().aniso;
+    if (!anisoWanted && s.world_anisotropy != UINT32_MAX && s.world_anisotropy && s.rs[kRsZEnable] && ordinaryTexture &&
+        t[kTssMinFilter] == 2 && t[kTssMagFilter] == 2 && t[kTssMipFilter] &&
+        t[kTssAddressU] <= 3 && t[kTssAddressV] <= 3)
+        an = s.world_anisotropy;
+    // Compare the inputs before expanding them into a Vulkan create info.
+    // Include the effective overrides, including the distinction between
+    // disabled comparison and an enabled comparison with index zero.
+    SamplerKey key;
+    std::copy_n(t.begin(), key.filtering.size(), key.filtering.begin());
+    key.border = t[kTssBorderColor];
+    key.anisotropy = an;
+    key.comparison = stages.info[i].shadow ? 1u + CmpIndex(s.rs[kRsShadowFunc]) : 0u;
+    key.clamp = clampCoords && (t[kTssAddressU] == 1 || t[kTssAddressV] == 1);
+    key.overlay = stages.scaledOverlay[i];
+    auto& recent = recentSamplers_[i];
+    if (recent.sampler && recent.key == key) return recent.sampler;
+
     VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     ci.magFilter = lin(t[kTssMagFilter]) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     ci.minFilter = lin(t[kTssMinFilter]) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -2595,20 +2631,6 @@ VkSampler VulkanBackend::StageSamplerFor(const State& s, int i, const DrawTextur
 #else
     ci.borderColor = borderBlack ? VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
 #endif
-    bool anisoWanted = t[kTssMinFilter] == 3 || t[kTssMagFilter] == 3;
-    uint32_t an = anisoWanted ? std::max<uint32_t>(t[kTssMaxAnisotropy], 1) : 1;
-    const uint32_t mode = (s.rs[kRsPsTextureModes] >> (i * 5)) & 31;
-    const auto& texture = stages.desc[i];
-    const bool ordinaryTexture = stages.hasDesc[i] && !stages.rt[i] && !stages.scaledOverlay[i] &&
-        stages.info[i].kind == kTex2D && !stages.info[i].shadow && !texture.linear &&
-        texture.levels > 1 && (!s.ps || mode == 1 || mode == 2);
-    if (!anisoWanted && s.world_anisotropy == UINT32_MAX && app::Get().aniso &&
-        lin(t[kTssMinFilter]) && t[kTssMipFilter] && !stages.info[i].shadow)
-        an = app::Get().aniso;
-    if (!anisoWanted && s.world_anisotropy != UINT32_MAX && s.world_anisotropy && s.rs[kRsZEnable] && ordinaryTexture &&
-        t[kTssMinFilter] == 2 && t[kTssMagFilter] == 2 && t[kTssMipFilter] &&
-        t[kTssAddressU] <= 3 && t[kTssAddressV] <= 3)
-        an = s.world_anisotropy;
     if (an > 1 && anisotropy_) {
         ci.anisotropyEnable = VK_TRUE;
         ci.maxAnisotropy = std::min(float(std::min(an, 16u)), maxAnisotropy_);
@@ -2625,7 +2647,9 @@ VkSampler VulkanBackend::StageSamplerFor(const State& s, int i, const DrawTextur
         ci.mipLodBias = ci.minLod = 0.f;
         ci.maxLod = VK_LOD_CLAMP_NONE;
     }
-    return GetSampler(ci, unsigned(i), useCustomBorder ? bc : nullptr);
+    recent.key = key;
+    recent.sampler = GetSampler(ci, useCustomBorder ? bc : nullptr);
+    return recent.sampler;
 }
 // ---- constants ----
 void FillFog(const State& s, bool prog, DrawConstants& c) {
@@ -2767,6 +2791,12 @@ bool UnitTexcoordsOf(const Assembled& a) {
 }
 void VulkanBackend::BindDrawSet(VkDescriptorSet set, const Alloc& vc, const Alloc& dc) {
     const uint32_t offsets[] = {uint32_t(vc.off), uint32_t(dc.off)};
+    // Dynamic offsets select immutable allocations within this segment.
+    if (targetPassActive_ && activeSet_ == set &&
+        activeVertexOffset_ == offsets[0] && activeDrawOffset_ == offsets[1]) return;
+    activeSet_ = targetPassActive_ ? set : VK_NULL_HANDLE;
+    activeVertexOffset_ = offsets[0];
+    activeDrawOffset_ = offsets[1];
     vkCmdBindDescriptorSets(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &set, 2, offsets);
 }
 VkDescriptorSet VulkanBackend::AllocDrawSet(VkBuffer vcBuf, VkBuffer dcBuf,
@@ -2781,7 +2811,12 @@ VkDescriptorSet VulkanBackend::AllocDrawSet(VkBuffer vcBuf, VkBuffer dcBuf,
                           sharedConstantSize ? sharedConstantSize : sizeof(DrawConstants)},
                          {stages.view[0], stages.view[1], stages.view[2], stages.view[3]}, samplers};
     auto& sets = Cur().drawSets;
-    if (const auto it = sets.find(key); it != sets.end()) return it->second;
+    auto& recent = Cur().recentSet;
+    if (recent && recent->first == key) return recent->second;
+    if (const auto it = sets.find(key); it != sets.end()) {
+        recent = &*it;
+        return it->second;
+    }
     VkResult ar = vkAllocateDescriptorSets(device_, &ai, &set);
     if (ar != VK_SUCCESS) { LOG_FIRST(16, "vulkan: vkAllocateDescriptorSets failed: VkResult %d (%u sets in this segment)", int(ar), Cur().sets); return VK_NULL_HANDLE; }
     Cur().sets++;
@@ -2798,7 +2833,7 @@ VkDescriptorSet VulkanBackend::AllocDrawSet(VkBuffer vcBuf, VkBuffer dcBuf,
         ii[4 + i].sampler = ii[i].sampler; w[6 + i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; w[6 + i].pImageInfo = &ii[4 + i];
     }
     vkUpdateDescriptorSets(device_, 10, w, 0, nullptr);
-    sets.emplace(key, set);
+    recent = &*sets.emplace(key, set).first;
     return set;
 }
 bool VulkanBackend::BeginTargetPass(Target* rt, Target* ds) {
@@ -2853,6 +2888,7 @@ bool VulkanBackend::BeginTargetPass(Target* rt, Target* ds) {
 void VulkanBackend::EndPass() {
     if (!targetPassActive_) return;
     targetPassActive_ = false;
+    activeSet_ = VK_NULL_HANDLE;
     activeDrawPipeline_ = VK_NULL_HANDLE;
     activeIndexBuffer_ = VK_NULL_HANDLE;
     drawStateSet_ = false;
@@ -3257,8 +3293,16 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                                                [](const TextureDesc& d) { return d.format == 0x0C; }))
         LOG_FIRST(2, "vulkan: DXT1 noise requested, decode perturbation is unverified");
     if (sh.point != PointShader::None) pk.two_sided = 0;
-    sh.pkey = Hash(&pk, sizeof(pk));
-    EnsurePixelShader(pk, sh);
+    if (lastPixel_ && std::memcmp(&pk, &lastPixelKey_, sizeof(pk)) == 0) {
+        sh.ps = lastPixel_;
+        sh.ph = lastPixelHash_;
+    } else {
+        sh.pkey = Hash(&pk, sizeof(pk));
+        EnsurePixelShader(pk, sh);
+        lastPixelKey_ = pk;
+        lastPixel_ = sh.ps;
+        lastPixelHash_ = sh.ph;
+    }
     if (!sh.vs || !sh.ps) { g_vkPerf.skipped++; g_vkPerf.nopipeline++; g_vkPerf.nopipeShader++; LOG_FIRST(16, "vulkan: draw skipped, no shader: rt %08X", s.rt.data); return; }
     PsoKey k; BuildPsoKey(s, a, sh.vh, sh.ph, boundRt_, boundDs_, logicOp_, k);
     const float constant = k.zbias / 16777215.f, slope = k.zslope;
@@ -3348,16 +3392,18 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (uniforms_.generation != Cur().gen) {
         uniforms_.generation = Cur().gen;
         uniforms_.vertexAlloc = {};
-        uniforms_.drawAlloc = {};
+        uniforms_.drawAlloc[0] = uniforms_.drawAlloc[1] = {};
     }
 
     // Uniform allocations are immutable until this recording segment is retired.
     auto& vc = uniforms_.vertexAlloc;
-    if (!vc.cpu || horScale != uniforms_.horScale ||
-        std::memcmp(&uniforms_.vertex, &s.vsc, sizeof(s.vsc)) != 0) {
+    const uint64_t revision = s.dirty.vertexRevision;
+    if (!vc.cpu || horScale != uniforms_.horScale || revision != uniforms_.vertexRevision ||
+        (!revision && std::memcmp(&uniforms_.vertex, &s.vsc, sizeof(s.vsc)) != 0)) {
         vc = UploadAlloc(sizeof(s.vsc), uniformAlignment_);
         if (!vc.cpu) { g_vkPerf.skipped++; return; }
-        uniforms_.vertex = s.vsc;
+        uniforms_.vertexRevision = revision;
+        if (!revision) uniforms_.vertex = s.vsc;
         uniforms_.horScale = horScale;
         std::memcpy(vc.cpu, s.vsc.data(), sizeof(s.vsc));
         if (horScale != 1.0f) {
@@ -3365,15 +3411,28 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             for (int k = 0; k < 4; ++k) dst[k] = s.vsc[size_t(row)][size_t(k)] * horScale;
         }
     }
-    auto& dc = uniforms_.drawAlloc;
-    if (!dc.cpu || std::memcmp(&uniforms_.draw, &c, sizeof(c)) != 0) {
-        dc = UploadAlloc(sizeof(c), uniformAlignment_);
-        if (!dc.cpu) { g_vkPerf.skipped++; return; }
-        std::memcpy(&uniforms_.draw, &c, sizeof(c));
-        std::memcpy(dc.cpu, &c, sizeof(c));
+    auto matches = [&](unsigned slot) {
+        return uniforms_.drawAlloc[slot].cpu &&
+            std::memcmp(&uniforms_.draw[slot], &c, sizeof(c)) == 0;
+    };
+    auto& slot = uniforms_.current;
+    if (!matches(slot)) {
+        slot ^= 1;
+        if (!matches(slot)) {
+            auto& alloc = uniforms_.drawAlloc[slot];
+            alloc = UploadAlloc(sizeof(c), uniformAlignment_);
+            if (!alloc.cpu) { g_vkPerf.skipped++; return; }
+            std::memcpy(&uniforms_.draw[slot], &c, sizeof(c));
+            std::memcpy(alloc.cpu, &c, sizeof(c));
+        }
     }
+    const auto& dc = uniforms_.drawAlloc[slot];
     float bf[4]; ColorF(SimpleState(s, kMBlendColor), bf);
-    std::array<VkSampler, 4> samplers; bool clampCoords = UnitTexcoordsOf(a) && !ProgramMovesTexcoords(s);
+    std::array<VkSampler, 4> samplers;
+    const bool wraps = std::any_of(s.tss.begin(), s.tss.end(), [](const auto& t) {
+        return t[kTssAddressU] == 1 || t[kTssAddressV] == 1;
+    });
+    const bool clampCoords = wraps && !ProgramMovesTexcoords(s) && UnitTexcoordsOf(a);
     for (int i = 0; i < 4; i++) samplers[i] = StageSamplerFor(s, i, stages, clampCoords);
     VkDescriptorSet set = AllocDrawSet(vc.buffer, dc.buffer, stages, samplers);
     if (!set) { g_vkPerf.skipped++; g_vkPerf.nopipeline++; g_vkPerf.nopipeSet++; LOG_FIRST(16, "vulkan: draw skipped, no descriptor set: rt %08X present %llu", s.rt.data, (unsigned long long)presents_); return; }
@@ -3562,8 +3621,8 @@ void VulkanBackend::BlitToImage(VkFormat rtvFormat, uint32_t w, uint32_t h, Imag
     // valid even for non-gamma blits (startup uses these before UploadLut).
     DrawTextures stages; stages.view[0] = src.SampleView(); stages.view[1] = gamma ? lut_.SampleView() : nullImage_.SampleView();
     std::array<VkSampler, 4> samplers{nullSampler_, nullSampler_, nullSampler_, nullSampler_};
-    { VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; si.magFilter = si.minFilter = VK_FILTER_LINEAR; si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; si.maxLod = VK_LOD_CLAMP_NONE; samplers[0] = GetSampler(si, 4);
-      si.magFilter = si.minFilter = VK_FILTER_NEAREST; si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST; samplers[1] = GetSampler(si, 5); }
+    { VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; si.magFilter = si.minFilter = VK_FILTER_LINEAR; si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; si.maxLod = VK_LOD_CLAMP_NONE; samplers[0] = GetSampler(si);
+      si.magFilter = si.minFilter = VK_FILTER_NEAREST; si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST; samplers[1] = GetSampler(si); }
     Alloc cb = UploadAlloc(256, uniformAlignment_); if (!cb.cpu) return;
     float cc[20] = {uv[0], uv[1], uv[2], uv[3], gamma ? 1.0f : 0, alpha ? 1.0f : 0, float(taps), mul};
     if (colour) std::memcpy(cc + 8, colour, 12 * sizeof(float));
@@ -3703,10 +3762,10 @@ void VulkanBackend::RunSmaa(Target& target) {
         si.magFilter = si.minFilter = VK_FILTER_LINEAR;
         si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         si.maxLod = VK_LOD_CLAMP_NONE;
-        samplers[0] = GetSampler(si, 4);
+        samplers[0] = GetSampler(si);
         si.magFilter = si.minFilter = VK_FILTER_NEAREST;
         si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-        samplers[1] = GetSampler(si, 5);
+        samplers[1] = GetSampler(si);
     }
 
     auto runPass = [&](int pass, Target& dst, const DrawTextures& stages) {
