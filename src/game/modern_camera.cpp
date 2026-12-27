@@ -70,16 +70,16 @@ bool CanCheckDash(uint32_t state) {
 }
 
 // The guest snapshots both pressed and held buttons before choosing an
-// action. Hide only fire for this dispatch, leaving input history intact.
+// action. Apply dash priority for this dispatch only, then restore both.
 struct ScopedFireMask {
     uint32_t stick;
     uint32_t pressed;
     uint32_t held;
 
-    ScopedFireMask(uint32_t input, uint32_t edges, uint32_t buttons)
+    ScopedFireMask(uint32_t input, uint32_t edges, uint32_t buttons, bool retryDash)
         : stick(input), pressed(edges), held(buttons) {
         if (!stick) return;
-        kernel::W32(stick + 0xF4u, pressed & ~0x0400u);
+        kernel::W32(stick + 0xF4u, (pressed & ~0x0400u) | (retryDash ? 0x0200u : 0u));
         kernel::W32(stick + 0xFCu, held & ~0x0400u);
     }
 
@@ -442,10 +442,17 @@ X86_FUNC(sub_000F0600) {
 
 X86_FUNC(sub_000F08B0) {
     static uint32_t lateralActor = 0;
+    struct DashRequest {
+        uint32_t actor;
+        float yaw;
+        float magnitude;
+    };
+    static DashRequest pending{};
     const uint32_t actor = kernel::R32(ctx.esp + 4u);
     const bool player = actor && (kernel::R32(actor + 0x2C0u) & 0x09u) == 0x01u;
     if (player) kbm_input::NotePlayerDispatch();
     const bool orbit = actor && actor == s_orbit_actor && kbm_input::IsModernCameraActive();
+    if (pending.actor && pending.actor == actor && !orbit) pending = {};
     // Entering manual aim suspends the orbit, but does not end a dash.
     if (!orbit && !(player && kbm_input::IsModernManualAimActive())) {
         if (actor == lateralActor) lateralActor = 0;
@@ -472,9 +479,24 @@ X86_FUNC(sub_000F08B0) {
     const uint32_t state = kernel::R32(actor + 0x3E4u);
     const bool inDash = state == 0x23u || state == 0x24u;
     const uint32_t edges = kernel::R32(stick + 0xF4u);
-    const bool dashPriority = player && (inDash || ((edges & 0x0200u) && CanCheckDash(state)));
+    // The wind-up and recoil clips never query the B edge. Carry one
+    // directional press only to the first dash check of this fire sequence.
+    const bool freeOrbit = player && orbit && !(buttons & 0xC000u);
+    const bool windup = (state >= 0x12u && state <= 0x14u) ||
+                        (state >= 0x38u && state <= 0x3Au) ||
+                        (state >= 0x45u && state <= 0x47u);
+    const bool retry = freeOrbit && pending.actor == actor && !(edges & 0x0200u) &&
+                       IsFireSequence(state) && CanCheckDash(state);
+    const auto request = pending;
+    if (!freeOrbit || !windup) {
+        pending = {};
+    } else if (edges & 0x0200u) {
+        const float x = ReadF32(stick), y = ReadF32(stick + 4u);
+        pending = {actor, CameraRelativeYaw(x, y), std::min(std::hypot(x, y), 1.0f)};
+    }
+    const bool dashPriority = player && (inDash || retry || ((edges & 0x0200u) && CanCheckDash(state)));
     const bool maskFire = dashPriority && ((edges | buttons) & 0x0400u);
-    const ScopedFireMask mask(maskFire ? stick : 0, edges, buttons);
+    const ScopedFireMask mask(maskFire || retry ? stick : 0, edges, buttons, retry);
 
     // Keep the original movement and recovery clips in control of yaw,
     // speed and duration, even if fire is pressed again during recovery.
@@ -514,7 +536,7 @@ X86_FUNC(sub_000F08B0) {
     const bool dodging = !lockOnOrStrafe && (buttons & 0x0200u) != 0u;
     const bool freeLocomotion = IsFreeLocomotion(state);
 
-    const bool recovering = IsFireSequence(state) && !(buttons & 0xFF00u);
+    const bool recovering = !retry && IsFireSequence(state) && !(buttons & 0xFF00u);
     if (shooting || swordAttack || recovering) {
         // Sample each swing from the processed stick, including held directions.
         // Leave the guest in charge of accepting and sequencing attacks.
@@ -588,14 +610,14 @@ X86_FUNC(sub_000F08B0) {
         return;
     }
 
-    if (dodging && (dashPriority || (pressed & 0x0200u) || freeLocomotion)) {
+    if (retry || (!windup && dodging && (dashPriority || (pressed & 0x0200u) || freeLocomotion))) {
         const uint32_t xBits = kernel::R32(stick);
         const uint32_t yBits = kernel::R32(stick + 4u);
         const float x = std::bit_cast<float>(xBits);
         const float y = std::bit_cast<float>(yBits);
-        const float magnitude = std::min(std::hypot(x, y), 1.0f);
+        const float magnitude = retry ? request.magnitude : std::min(std::hypot(x, y), 1.0f);
         const bool hasMove = magnitude > 0.0f;
-        const float dodgeYaw = hasMove ? (s_orbit_yaw - std::atan2(x, y)) : s_orbit_yaw;
+        const float dodgeYaw = retry ? request.yaw : CameraRelativeYaw(x, y);
 
         // Orient Sho along the dodge direction and pass a forward stick magnitude
         // (1.0f when stationary) so Modern mode executes a forward dodge instead of a 180 turn.
@@ -606,6 +628,16 @@ X86_FUNC(sub_000F08B0) {
         __imp__sub_000F08B0(ctx, base);
         kernel::W32(stick, xBits);
         kernel::W32(stick + 4u, yBits);
+
+        // F4EB0 builds the world-space dash velocity from +0x54, which
+        // still holds the previous frame's facing (often the firing yaw).
+        // Keep its native speed and clip, but align the accepted dash with
+        // the same camera-relative heading used for the character.
+        if (kernel::R32(actor + 0x3E4u) == 0x23u) {
+            const float speed = std::hypot(ReadF32(actor + 0x978u), ReadF32(actor + 0x980u));
+            WriteF32(actor + 0x978u, -std::sin(dodgeYaw) * speed);
+            WriteF32(actor + 0x980u, -std::cos(dodgeYaw) * speed);
+        }
 
         static const bool trace = std::getenv("CRIMSON_SEA_MOVEMENT_TRACE") != nullptr;
         if (trace) {
