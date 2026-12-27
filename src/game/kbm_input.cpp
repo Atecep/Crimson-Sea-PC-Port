@@ -3,6 +3,7 @@
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 #include "game/key_bindings.h"
+#include "game/tutorial_text.h"
 #include "game/controller_bindings.h"
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 #include <toml++/toml.hpp>
 
@@ -672,6 +674,23 @@ X86_FUNC(sub_000480D0) {
         return;
     }
 
+    const uint32_t lesson = kernel::R32(ctx.edi + 0x158);
+    const auto language = static_cast<tutorial_text::Language>(kernel::R32(0x005CB0D0));
+    const tutorial_text::Controls controls{language, IsModernScheme(), UsingController()};
+    const uint32_t group = kernel::R32(lesson + 0x18);
+    const uint32_t page = kernel::R32(lesson + 0x20);
+    const auto line = tutorial_text::encode(controls.line(group, page));
+
+    // The guest measures and queues the text synchronously. Reserve space
+    // above a copy of the return address and six arguments (ret 0x18).
+    constexpr uint32_t scratch = 256, args = 7 * sizeof(uint32_t);
+    const bool adapted = !line.empty() && line.size() + 1 <= scratch - args;
+    if (adapted) {
+        ctx.esp -= scratch;
+        std::memcpy(base + ctx.esp, base + ctx.esp + scratch, args);
+        std::memcpy(base + ctx.esp + args, line.c_str(), line.size() + 1);
+        kernel::W32(ctx.esp + 8, ctx.esp + args);
+    }
     const uint32_t text = kernel::R32(ctx.esp + 8);
     uint32_t cells = 0;
     uint8_t* shoot = nullptr;
@@ -694,6 +713,7 @@ X86_FUNC(sub_000480D0) {
     s_tutorial_cells.store(cells, std::memory_order_relaxed);
     __imp__sub_000480D0(ctx, base);
     if (shoot) *shoot = 0x42;
+    if (adapted) ctx.esp += scratch;
 }
 
 X86_FUNC(sub_0028F020) {
