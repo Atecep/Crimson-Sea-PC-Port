@@ -6,10 +6,12 @@
 
 **An unofficial native PC port of Crimson Sea (2002) for Windows and Linux, including Steam Deck.**
 
-![Windows](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)
-![Linux](https://img.shields.io/badge/Linux-x64-FCC624?style=flat-square)
-![Steam Deck](https://img.shields.io/badge/Steam%20Deck-Native%20Linux-1a9fff?style=flat-square)
+![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)
+![Linux x64](https://img.shields.io/badge/Linux-x64-FCC624?style=flat-square)
+![Steam Deck Compatible](https://img.shields.io/badge/Steam%20Deck-Compatible-1a9fff?style=flat-square)
+
 ![Vulkan](https://img.shields.io/badge/Renderer-Vulkan-AC162C?style=flat-square)
+![MIT License](https://img.shields.io/badge/MIT%20License-7c3aed?style=flat-square)
 
 Experience the original Xbox game with enhanced graphics, native widescreen support, a modern free camera, redesigned PC controls and sharper text throughout the game. Keep the original gameplay experience with Classic controls or switch to Modern for a more contemporary way to play.
 
