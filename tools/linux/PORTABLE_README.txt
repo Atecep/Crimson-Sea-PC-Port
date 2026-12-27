@@ -1,4 +1,4 @@
-Crimson Sea – PC Port v0.8.1
+Crimson Sea – PC Port v0.8.2
 Native Vulkan PC Port for Windows and Linux
 Linux x86-64 portable package
 
@@ -12,7 +12,7 @@ Use Esc or close the preparation window to cancel. Open CrimsonSea again
 to retry. Diagnostics are in userdata/logs/. Keep userdata/ with the package
 when moving it if you want to retain the generated code, settings and saves.
 
-When upgrading from v0.8.0, keep assets/ and userdata/ and extract the
+When upgrading from v0.8.0 or v0.8.1, keep assets/ and userdata/ and extract the
 complete new package. The first launch rebuilds the cached game code
 automatically. Saves and settings are preserved.
 

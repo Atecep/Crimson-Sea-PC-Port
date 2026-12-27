@@ -1,4 +1,4 @@
-# Building Crimson Sea PC Port v0.8.1
+# Building Crimson Sea PC Port v0.8.2
 
 Run the commands below from the root of [Atecep/Crimson-Sea-PC-Port](https://github.com/Atecep/Crimson-Sea-PC-Port).
 The project uses the bundled XBER-Cross SDK in `sdk/cross/`. No sibling
@@ -12,7 +12,7 @@ checkout is needed to build the game.
 | Build and package portable Windows ZIP | [Windows portable host and ZIP](#build-the-windows-portable-host-and-zip) | Local ZIP |
 | Build both distribution packages or create a draft | [GitHub Actions](#distribution-through-github-actions) | Workflow artifacts or a draft release |
 
-**Validation status:** The v0.8.1 changes have been tested on Linux. The
+**Validation status:** The v0.8.2 changes have been tested on Linux. The
 previous v0.8.0 release packages were tested on Windows and Linux. Verify
 the new distribution archives on their target platforms before publishing.
 Full campaign compatibility remains to be verified.
@@ -253,17 +253,17 @@ and select **Run workflow**. Choose the release branch and one operation.
 
 - **`build-only`** uploads artifacts for three days. The version is optional.
   If provided, it must match the CMake project version with a leading `v`.
-- **`build-and-draft-release`** requires a matching version such as `v0.8.1`.
+- **`build-and-draft-release`** requires a matching version such as `v0.8.2`.
   The workflow rejects an existing tag or release for that version. Only
   the draft job requests `contents: write` for the automatic token. Check
   that repository policies permit it. Publishing the draft is manual.
 
 The `windows_dxc` input selects `source` by default or `release-zip` for
-a verified upstream binary. The v0.8.1 draft includes these files.
+a verified upstream binary. The v0.8.2 draft includes these files.
 
-- `CrimsonSea-v0.8.1-linux-x86_64.tar.xz`
-- `CrimsonSea-v0.8.1-windows-x86_64.zip`
-- `CrimsonSea-v0.8.1-linux-gnu-sources.tar`
+- `CrimsonSea-v0.8.2-linux-x86_64.tar.xz`
+- `CrimsonSea-v0.8.2-windows-x86_64.zip`
+- `CrimsonSea-v0.8.2-linux-gnu-sources.tar`
 - `SHA256SUMS.txt`
 
 From the directory containing all four files, verify the three archives
@@ -295,7 +295,7 @@ archive names so the launcher can distinguish them from game packages.
 The GNU archive already uses `-gnu-sources.tar`.
 
 The launcher supports the extracted Linux TAR.XZ. Its guide also recommends
-an AppImage of the same folder for direct distribution. The v0.8.1 workflow
+an AppImage of the same folder for direct distribution. The v0.8.2 workflow
 uses TAR.XZ with an Ubuntu 22.04 baseline. It requires x86-64-v2, glibc 2.35
 or newer and a compatible Vulkan driver.
 

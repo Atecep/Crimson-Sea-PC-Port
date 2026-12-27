@@ -79,7 +79,7 @@ if (Test-Path "$DependencySources/vulkan-headers") {
 }
 
 $readme = @'
-Crimson Sea – PC Port v0.8.1
+Crimson Sea – PC Port v0.8.2
 Native Vulkan PC Port for Windows and Linux
 Windows x64 portable package
 
@@ -89,7 +89,7 @@ Open CrimsonSea.exe. The first launch prepares the game locally and shows
 progress. Esc or closing the preparation window cancels. Launch again to retry.
 Later launches reuse the module. Keep userdata/ with the folder when moving it.
 
-When upgrading from v0.8.0, keep assets/ and userdata/ and extract the
+When upgrading from v0.8.0 or v0.8.1, keep assets/ and userdata/ and extract the
 complete new package. The first launch rebuilds the cached game code
 automatically. Saves and settings are preserved.
 

@@ -21,7 +21,7 @@ Powered by XBER-Cross and static recompilation. No emulator required. Bring your
 ### Enhanced Graphics
 
 - **High-resolution rendering:** up to 4K output with adjustable internal rendering resolution (50–200%).
-- **Native widescreen:** original 4:3 and true 16:9 Hor+ support, without stretching the image.
+- **Native widescreen:** original 4:3, 16:9 and 21:9 ultrawide Hor+ support, without stretching the image.
 - **Improved shadows:** higher-resolution shadow maps.
 - **SMAA anti-aliasing:** smoother edges with minimal loss of image detail.
 - **AMD FidelityFX CAS:** adjustable image sharpening.
@@ -87,7 +87,7 @@ Modern also offers a choice between a free camera and a camera that follows the 
 
 The first launch recompiles the game locally. Subsequent launches reuse the compiled module. Keep your ISO available.
 
-**Upgrading from v0.8.0** — Extract the entire new package into a writable folder and keep your existing `assets/` and `userdata/` folders alongside the executable. The first launch of v0.8.1 automatically recompiles the game for the new runtime. Your saves and settings stay in place. You do not need to clear the cache manually.
+**Upgrading from v0.8.0 or v0.8.1** — Extract the entire new package into a writable folder and keep your existing `assets/` and `userdata/` folders alongside the executable. The first launch of v0.8.2 automatically recompiles the game for the new runtime. Your saves and settings stay in place. You do not need to clear the cache manually.
 
 ### RecompLauncher
 
@@ -110,7 +110,7 @@ Linux also requires the system C++ runtime, zlib and the Vulkan loader. A defini
 
 ## Current Status & Known Issues
 
-The v0.8.1 gameplay changes have been tested on Linux. Testing has covered the opening sections and combat in Quest 01. Full campaign compatibility is still to be verified.
+The v0.8.2 changes have been tested on Linux. Testing has covered the opening sections and combat in Quest 01. Full campaign compatibility is still to be verified.
 
 - Gameplay is capped at 60 FPS to preserve the original game timing.
 - Modern manual aim is stationary; normal firing supports movement.
