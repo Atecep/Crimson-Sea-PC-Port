@@ -65,6 +65,13 @@ an existing `config/game.toml`. It builds in `build/native/`, updates
 directory if the path is unused. Set `CMAKE_BUILD_PARALLEL_LEVEL` to change
 the default of four parallel jobs.
 
+The XBE alone is sufficient for compilation. At launch Crimson Sea also
+needs its textures and other disc data. Keep the matching ISO in `assets/`
+or use a complete extraction. If you move the checkout, verify that
+`out/assets/Crimson Sea.iso` still resolves. A directory containing only
+`default.xbe` now triggers the missing-game message instead of booting
+with untextured grey rectangles.
+
 With the ISO in place, run:
 
 ```bash
@@ -415,7 +422,8 @@ The SDK now includes the Windows `CreateSymbolicLink` macro guard and
 the `GameInfo::preparation_header` and `GameInfo::preparation_title` fields.
 Keep the title-specific values in `src/game/game_info.cpp`.
 
-The bundled copy has one local fix in `xdk/d3d8.cpp`. When updating,
+Keep the local guard in `app/game_files.cpp` that skips an XBE-only folder
+and continues searching for the disc image. In `xdk/d3d8.cpp`,
 check that `DrawPushArrays` assigns the DMA address to `Stream::data`
 and the declaration type to `Stream::type`, leaving `offset` at zero.
 The positional initializer in `023a00c` crashes during mission loading.

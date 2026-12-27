@@ -287,30 +287,16 @@ bool FindGame(GameFiles& game) {
         }
     std::sort(isos.begin(), isos.end());
 
-    // The first copy with this xbe wins, a complete extracted folder before any image; an
-    // incomplete extracted folder (the XBE and nothing else game-shaped) loses to a disc image
-    // carrying the right XBE, because mounting it would leave the title with no data files.
-    // Another release is kept to offer, exactly as before.
+    // Crimson Sea needs the disc data even in static builds. Prefer extracted
+    // data, then a matching ISO. A standalone build input cannot boot the game.
     GameFiles other;
     std::unique_ptr<kernel::Disc> other_disc;
     fs::path other_name;
-    GameFiles incomplete;
-    uint64_t incomplete_files = 0;
-    bool have_incomplete = false;
-    auto consider = [&](const fs::path& name, std::vector<uint8_t> xbe, std::unique_ptr<kernel::Disc> disc,
-                        bool defer_match) {
+    auto consider = [&](const fs::path& name, std::vector<uint8_t> xbe, std::unique_ptr<kernel::Disc> disc) {
         std::string sha = Sha1(xbe);
         bool match = sha == kImageSha1;
         LOGR("Game: %s in %s, sha1 %s%s", IMAGE_XBE, name.string().c_str(), sha.c_str(), match ? "" : ", another release");
         if (match) {
-            if (defer_match) {
-                incomplete = {assets, std::move(xbe)};
-                have_incomplete = true;
-                return false;
-            }
-            if (have_incomplete)
-                LOGR("game: %s is incomplete: it holds %llu game data file(s) besides %s (disc images and host files not counted), so disc image %s is being used instead",
-                     assets.string().c_str(), (unsigned long long)incomplete_files, IMAGE_XBE, name.string().c_str());
             game = {assets, std::move(xbe)};
             kernel::MountDisc(std::move(disc));
             return true;
@@ -325,12 +311,13 @@ bool FindGame(GameFiles& game) {
 
     std::vector<uint8_t> xbe;
     fs::path host_xbe = assets.empty() ? fs::path{} : FindXbe(assets);
-    uint64_t folder_files = host_xbe.empty() ? 0 : CountGameFiles(assets);
-    bool folder_complete = !host_xbe.empty() && folder_files > 0;
-    if (!host_xbe.empty()) incomplete_files = folder_files;
-    if (!host_xbe.empty() && ReadHostFile(host_xbe, xbe) &&
-        consider(assets, std::move(xbe), nullptr, !folder_complete))
-        return true;
+    if (!host_xbe.empty()) {
+        if (!CountGameFiles(assets)) {
+            LOGR("game: skipping %s without extracted game data, looking for a disc image", host_xbe.string().c_str());
+        } else if (ReadHostFile(host_xbe, xbe) && consider(assets, std::move(xbe), nullptr)) {
+            return true;
+        }
+    }
     for (const fs::path& iso : isos) {
         auto disc = std::make_unique<kernel::Disc>();
         std::string error;
@@ -344,15 +331,7 @@ bool FindGame(GameFiles& game) {
             LOGW("game: %s has no %s", iso.string().c_str(), IMAGE_XBE);
             continue;
         }
-        if (consider(iso, std::move(xbe), std::move(disc), false)) return true;
-    }
-
-    if (have_incomplete) {
-        LOGR("game: using XBE-only folder %s anyway: it holds %llu game data file(s) besides %s (disc images and host files not counted) and no disc image with this %s was found",
-             assets.string().c_str(), (unsigned long long)incomplete_files, IMAGE_XBE, IMAGE_XBE);
-        game = std::move(incomplete);
-        kernel::MountDisc(nullptr);
-        return true;
+        if (consider(iso, std::move(xbe), std::move(disc))) return true;
     }
 
     if (other_name.empty()) {
