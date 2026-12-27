@@ -553,6 +553,7 @@ private:
     void ReleaseTarget(std::unordered_multimap<uint64_t, Target>::iterator it);
     bool PatchLinear(Target& t);
     bool BindTargets(const State& s);
+    bool PrepareAttachments(const State& s, Target* rt, Target* ds);
     void UploadTarget(Target& t, const Surface& s);
     ImageRes CreatePixelImage(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w, uint32_t h, Host host);
     VkShaderModule CompileModule(const std::string& src, const char* entry, bool fragment, uint64_t& hash);
@@ -602,6 +603,8 @@ private:
     VkDescriptorSet activeSet_ = VK_NULL_HANDLE;
     uint32_t activeVertexOffset_ = 0, activeDrawOffset_ = 0;
     VkPipeline activeDrawPipeline_ = VK_NULL_HANDLE;
+    VkBuffer activeVertexBuffer_ = VK_NULL_HANDLE;
+    VkDeviceSize activeStreamOffset_ = 0;
     VkBuffer activeIndexBuffer_ = VK_NULL_HANDLE;
     VkIndexType activeIndexType_ = VK_INDEX_TYPE_UINT16;
     VkViewport activeViewport_{};
@@ -1744,12 +1747,15 @@ uint64_t VulkanBackend::SizedTargetKey(uint32_t data, bool depth, uint32_t gw, u
     return key | uint64_t(gw) << 34 | uint64_t(gh) << 48;
 }
 VulkanBackend::TargetSlot VulkanBackend::FindTargetSlot(const Surface& s, bool depth, uint64_t alt) {
-    TargetSlot slot{}; slot.data = TextureAddress(s.data); SurfaceSize(s, slot.gw, slot.gh);
+    TargetSlot slot{};
+    slot.data = TextureAddress(s.data);
+    TextureDesc storage{};
+    const bool described = DescribeSurface(s, storage);
+    slot.gw = described ? storage.width : 640;
+    slot.gh = described ? storage.height : 480;
     slot.key = SizedTargetKey(slot.data, depth, slot.gw, slot.gh) | alt;
     const auto [first, last] = targets_.equal_range(slot.key);
     slot.it = targets_.end();
-    TextureDesc storage{};
-    DescribeSurface(s, storage);
     for (auto it = first; it != last; ++it) {
         const auto& t = it->second;
         if (depth && (storage.format != t.storage.format || storage.linear != t.storage.linear ||
@@ -1923,6 +1929,9 @@ bool VulkanBackend::BindTargets(const State& s) {
     if (rt && ds && (rt->w != ds->w || rt->h != ds->h) && SimpleState(s, kMColorWriteEnable) == 0)
         rt = nullptr;  // A depth-only pass may still address the whole shadow map.
     if (!rt && !ds) return false;
+    return PrepareAttachments(s, rt, ds);
+}
+bool VulkanBackend::PrepareAttachments(const State& s, Target* rt, Target* ds) {
     if (rt) {
         if (!PatchLinear(*rt)) return false;
         if (LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
@@ -2687,7 +2696,9 @@ bool VulkanBackend::BindStageTextures(const State& s, DrawTextures& stages) {
         stages.view[i] = BindTexture(s, i, stages);
         if (syncFailed_.load(std::memory_order_relaxed)) return false;
     }
-    return BindTargets(s);
+    // Binding textures may perform transfers or feedback but does not
+    // replace targets. Recheck writes and layouts on the same pair.
+    return PrepareAttachments(s, drawRt_, drawDs_);
 }
 VkSampler VulkanBackend::StageSamplerFor(const State& s, int i, const DrawTextures& stages, bool clampCoords) {
     const auto& t = s.tss[size_t(i)];
@@ -2998,6 +3009,7 @@ void VulkanBackend::EndPass() {
     targetPassActive_ = false;
     activeSet_ = VK_NULL_HANDLE;
     activeDrawPipeline_ = VK_NULL_HANDLE;
+    activeVertexBuffer_ = VK_NULL_HANDLE;
     activeIndexBuffer_ = VK_NULL_HANDLE;
     drawStateSet_ = false;
     vkCmdEndRenderPass(Cmd());
@@ -3050,7 +3062,19 @@ bool VulkanBackend::DrawGeometry(const Assembled& a) {
         bufs[i] = upload.buffer;
         offs[i] += upload.off;
     }
-    if (a.buffer_count) vkCmdBindVertexBuffers(Cmd(), 0, a.buffer_count, bufs, offs);
+    // A single interleaved stream can keep its binding when the new
+    // allocation is a whole number of vertices from the previous base.
+    // Points use instance-rate input and must keep the original offset.
+    uint32_t firstVertex = 0;
+    if (a.buffer_count == 1 && a.regs && a.topology != Topology::Points && a.buffers[0].stride &&
+        upload.buffer == activeVertexBuffer_ && upload.off >= activeStreamOffset_ &&
+        (upload.off - activeStreamOffset_) % a.buffers[0].stride == 0) {
+        firstVertex = uint32_t((upload.off - activeStreamOffset_) / a.buffers[0].stride);
+    } else if (a.buffer_count) {
+        vkCmdBindVertexBuffers(Cmd(), 0, a.buffer_count, bufs, offs);
+        activeVertexBuffer_ = bufs[0];
+        activeStreamOffset_ = offs[0];
+    }
     if (a.topology == Topology::Points) {
         vkCmdDraw(Cmd(), 4, a.draw_count, 0, 0);
     } else if (a.index_count) {
@@ -3065,8 +3089,8 @@ bool VulkanBackend::DrawGeometry(const Assembled& a) {
             activeIndexType_ = type;
         }
         const uint32_t firstIndex = uint32_t((upload.off + bytes) / (a.index16 ? 2 : 4));
-        vkCmdDrawIndexed(Cmd(), a.index_count, 1, firstIndex, a.base_vertex, 0);
-    } else vkCmdDraw(Cmd(), a.draw_count, 1, 0, 0);
+        vkCmdDrawIndexed(Cmd(), a.index_count, 1, firstIndex, a.base_vertex + int32_t(firstVertex), 0);
+    } else vkCmdDraw(Cmd(), a.draw_count, 1, firstVertex, 0);
     return true;
 }
 DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count) {

@@ -1,6 +1,7 @@
 #include "gpu/texture.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstring>
@@ -22,7 +23,7 @@ struct Entry {
 };
 
 // console texture formats (XDK D3DFORMAT values) and how they reach the host
-const Entry kFormats[] = {
+constexpr Entry kFormats[] = {
     {0x00, {"L8", 8, true, false, false, Host::BGRA8}},
     {0x01, {"AL8", 8, true, false, false, Host::BGRA8}},
     {0x02, {"A1R5G5B5", 16, true, false, false, Host::BGRA8}},
@@ -254,9 +255,14 @@ std::atomic<uint64_t> g_epoch{0};
 }  // namespace
 
 const FormatInfo& Format(uint32_t f) {
-    for (auto& e : kFormats)
-        if (e.id == f) return e.info;
-    return kUnknown;
+    // D3DPixelContainer has an eight-bit format field. Keep the sparse
+    // declaration above as the only source of format metadata.
+    static constexpr auto table = [] {
+        std::array<const FormatInfo*, 256> entries{};
+        for (const auto& entry : kFormats) entries[entry.id] = &entry.info;
+        return entries;
+    }();
+    return f < table.size() && table[f] ? *table[f] : kUnknown;
 }
 
 bool Describe(uint32_t header, TextureDesc& d) {
