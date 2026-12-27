@@ -56,6 +56,40 @@ bool IsGroundFireGait(uint32_t state) {
            IsFireSequence(state);
 }
 
+// These dispatcher branches can test B for a ground dash. In particular,
+// the fire wind-up and end clips do not accept it. Leave those untouched.
+bool CanCheckDash(uint32_t state) {
+    switch (state) {
+    case 0x09: case 0x0C: case 0x0D:
+    case 0x15: case 0x16: case 0x19: case 0x1A: case 0x1E:
+    case 0x3B: case 0x44: case 0x48:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The guest snapshots both pressed and held buttons before choosing an
+// action. Hide only fire for this dispatch, leaving input history intact.
+struct ScopedFireMask {
+    uint32_t stick;
+    uint32_t pressed;
+    uint32_t held;
+
+    ScopedFireMask(uint32_t input, uint32_t edges, uint32_t buttons)
+        : stick(input), pressed(edges), held(buttons) {
+        if (!stick) return;
+        kernel::W32(stick + 0xF4u, pressed & ~0x0400u);
+        kernel::W32(stick + 0xFCu, held & ~0x0400u);
+    }
+
+    ~ScopedFireMask() {
+        if (!stick) return;
+        kernel::W32(stick + 0xF4u, pressed);
+        kernel::W32(stick + 0xFCu, held);
+    }
+};
+
 bool FindCycleCandidate(X86Context ctx, uint8_t* base, uint32_t actor) {
     ctx.esp -= 12u;
     const uint32_t result = ctx.esp;
@@ -409,10 +443,11 @@ X86_FUNC(sub_000F0600) {
 X86_FUNC(sub_000F08B0) {
     static uint32_t lateralActor = 0;
     const uint32_t actor = kernel::R32(ctx.esp + 4u);
-    if (actor && (kernel::R32(actor + 0x2C0u) & 0x09u) == 0x01u) {
-        kbm_input::NotePlayerDispatch();
-    }
-    if (!actor || actor != s_orbit_actor || !kbm_input::IsModernCameraActive()) {
+    const bool player = actor && (kernel::R32(actor + 0x2C0u) & 0x09u) == 0x01u;
+    if (player) kbm_input::NotePlayerDispatch();
+    const bool orbit = actor && actor == s_orbit_actor && kbm_input::IsModernCameraActive();
+    // Entering manual aim suspends the orbit, but does not end a dash.
+    if (!orbit && !(player && kbm_input::IsModernManualAimActive())) {
         if (actor == lateralActor) lateralActor = 0;
         __imp__sub_000F08B0(ctx, base);
         return;
@@ -434,7 +469,21 @@ X86_FUNC(sub_000F08B0) {
     const uint32_t pressed = buttons & ~s_prev_buttons;
     s_prev_buttons = buttons;
 
+    const uint32_t state = kernel::R32(actor + 0x3E4u);
+    const bool inDash = state == 0x23u || state == 0x24u;
+    const uint32_t edges = kernel::R32(stick + 0xF4u);
+    const bool dashPriority = player && (inDash || ((edges & 0x0200u) && CanCheckDash(state)));
+    const bool maskFire = dashPriority && ((edges | buttons) & 0x0400u);
+    const ScopedFireMask mask(maskFire ? stick : 0, edges, buttons);
+
+    // Keep the original movement and recovery clips in control of yaw,
+    // speed and duration, even if fire is pressed again during recovery.
     const bool lockOnOrStrafe = (buttons & 0xC000u) != 0u;
+    if (!orbit || (inDash && !lockOnOrStrafe)) {
+        __imp__sub_000F08B0(ctx, base);
+        return;
+    }
+
     static const bool traceLock = std::getenv("CRIMSON_SEA_LOCKON_TRACE") != nullptr;
     if (lockOnOrStrafe) {
         const uint32_t previous = kbm_input::ModernLockOnTarget();
@@ -459,11 +508,10 @@ X86_FUNC(sub_000F08B0) {
                      kernel::R32(actor + 0x504u), s_orbit_yaw);
     }
 
-    const bool shooting = (buttons & 0x0400u) != 0u;
+    const bool shooting = !dashPriority && (buttons & 0x0400u) != 0u;
     const bool swordAttack = !lockOnOrStrafe && (buttons & 0x0800u) != 0u;
     const bool jumping = !lockOnOrStrafe && (buttons & 0x0100u) != 0u;
     const bool dodging = !lockOnOrStrafe && (buttons & 0x0200u) != 0u;
-    const uint32_t state = kernel::R32(actor + 0x3E4u);
     const bool freeLocomotion = IsFreeLocomotion(state);
 
     const bool recovering = IsFireSequence(state) && !(buttons & 0xFF00u);
@@ -540,7 +588,7 @@ X86_FUNC(sub_000F08B0) {
         return;
     }
 
-    if (dodging && (((pressed & 0x0200u) != 0u) || freeLocomotion)) {
+    if (dodging && (dashPriority || (pressed & 0x0200u) || freeLocomotion)) {
         const uint32_t xBits = kernel::R32(stick);
         const uint32_t yBits = kernel::R32(stick + 4u);
         const float x = std::bit_cast<float>(xBits);
