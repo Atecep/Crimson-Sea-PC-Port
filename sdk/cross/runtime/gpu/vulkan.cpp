@@ -3045,8 +3045,11 @@ void VulkanBackend::SetViewportScissor(const State& s, GuestExtent size, uint32_
     }
 }
 bool VulkanBackend::DrawGeometry(const Assembled& a) {
-    // One segment allocation for the entire draw. Keep the alignment of
-    // individual vertex bindings and the original index width/base vertex.
+    // Generated list indices are local to vertex_count. Keep the guest
+    // index type whenever every local index fits, without changing topology.
+    const bool narrow = !a.index16 && a.index_count && a.vertex_count <= UINT16_MAX &&
+                        a.index_src == a.indices.data();
+    const bool index16 = a.index16 || narrow;
     VkBuffer bufs[16];
     VkDeviceSize offs[16];
     uint64_t bytes = 0;
@@ -3054,7 +3057,25 @@ bool VulkanBackend::DrawGeometry(const Assembled& a) {
         offs[i] = bytes;
         bytes = (bytes + a.buffers[i].bytes + 15) & ~uint64_t(15);
     }
-    const uint64_t ibytes = a.topology == Topology::Points ? 0 : uint64_t(a.index_count) * (a.index16 ? 2 : 4);
+    const uint64_t ibytes = a.topology == Topology::Points ? 0 : uint64_t(a.index_count) * (index16 ? 2 : 4);
+    // Keep binding zero at the start of the ring. Round the next offset
+    // to both a whole vertex and the existing 16-byte upload alignment.
+    // Points use instance-rate input and need the actual byte offset.
+    const auto stride = a.buffers[0].stride;
+    const bool stream = a.buffer_count == 1 && a.regs && a.topology != Topology::Points &&
+                        stride && stride <= 256 && !(stride & 3);
+    uint32_t firstVertex = 0;
+    if (stream) {
+        auto& frame = Cur();
+        // The lowest set bit gives the power-of-two alignment of the stride.
+        const uint32_t group = std::max(1u, 16u / (stride & -stride));
+        const uint32_t step = stride * group;
+        const uint64_t next = (frame.used + step - 1) / step;
+        if (next * step + bytes + ibytes <= kUploadSize) {
+            frame.used = next * step;
+            firstVertex = uint32_t(next * group);
+        }
+    }
     Alloc upload = UploadAlloc(bytes + ibytes, 16);
     if (!upload.cpu) return false;
     for (uint32_t i = 0; i < a.buffer_count; ++i) {
@@ -3062,15 +3083,9 @@ bool VulkanBackend::DrawGeometry(const Assembled& a) {
         bufs[i] = upload.buffer;
         offs[i] += upload.off;
     }
-    // A single interleaved stream can keep its binding when the new
-    // allocation is a whole number of vertices from the previous base.
-    // Points use instance-rate input and must keep the original offset.
-    uint32_t firstVertex = 0;
-    if (a.buffer_count == 1 && a.regs && a.topology != Topology::Points && a.buffers[0].stride &&
-        upload.buffer == activeVertexBuffer_ && upload.off >= activeStreamOffset_ &&
-        (upload.off - activeStreamOffset_) % a.buffers[0].stride == 0) {
-        firstVertex = uint32_t((upload.off - activeStreamOffset_) / a.buffers[0].stride);
-    } else if (a.buffer_count) {
+    // If padding would overflow the ring, retain the actual binding offset.
+    if (firstVertex) offs[0] = 0;
+    if (a.buffer_count && (!stream || upload.buffer != activeVertexBuffer_ || offs[0] != activeStreamOffset_)) {
         vkCmdBindVertexBuffers(Cmd(), 0, a.buffer_count, bufs, offs);
         activeVertexBuffer_ = bufs[0];
         activeStreamOffset_ = offs[0];
@@ -3078,17 +3093,22 @@ bool VulkanBackend::DrawGeometry(const Assembled& a) {
     if (a.topology == Topology::Points) {
         vkCmdDraw(Cmd(), 4, a.draw_count, 0, 0);
     } else if (a.index_count) {
-        std::memcpy(upload.cpu + bytes, a.index_src, ibytes);
+        if (narrow) {
+            auto* dst = reinterpret_cast<uint16_t*>(upload.cpu + bytes);
+            for (uint32_t i = 0; i < a.index_count; ++i) dst[i] = uint16_t(a.indices[i]);
+        } else {
+            std::memcpy(upload.cpu + bytes, a.index_src, ibytes);
+        }
         // The aligned upload offset is an integral number of indices. Keep
         // the binding for consecutive draws in this pass, including overflow
         // allocations only while the same buffer is still bound.
-        const VkIndexType type = a.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+        const VkIndexType type = index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
         if (upload.buffer != activeIndexBuffer_ || type != activeIndexType_) {
             vkCmdBindIndexBuffer(Cmd(), upload.buffer, 0, type);
             activeIndexBuffer_ = upload.buffer;
             activeIndexType_ = type;
         }
-        const uint32_t firstIndex = uint32_t((upload.off + bytes) / (a.index16 ? 2 : 4));
+        const uint32_t firstIndex = uint32_t((upload.off + bytes) / (index16 ? 2 : 4));
         vkCmdDrawIndexed(Cmd(), a.index_count, 1, firstIndex, a.base_vertex + int32_t(firstVertex), 0);
     } else vkCmdDraw(Cmd(), a.draw_count, 1, firstVertex, 0);
     return true;
