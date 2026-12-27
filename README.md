@@ -4,10 +4,11 @@
 
 # Crimson Sea PC Port
 
-**An unofficial native PC port of Crimson Sea (2002) for Windows and Linux.**
+**An unofficial native PC port of Crimson Sea (2002) for Windows and Linux, including Steam Deck.**
 
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)
 ![Linux](https://img.shields.io/badge/Linux-x64-FCC624?style=flat-square)
+![Steam Deck](https://img.shields.io/badge/Steam%20Deck-Native%20Linux-1a9fff?style=flat-square)
 ![Vulkan](https://img.shields.io/badge/Renderer-Vulkan-AC162C?style=flat-square)
 
 Experience the original Xbox game with enhanced graphics, native widescreen support, a modern free camera, redesigned PC controls and sharper text throughout the game. Keep the original gameplay experience with Classic controls or switch to Modern for a more contemporary way to play.
@@ -20,13 +21,19 @@ Powered by XBER-Cross and static recompilation. No emulator required. Bring your
 
 ### Enhanced Graphics
 
-- **High-resolution rendering:** up to 4K output with adjustable internal rendering resolution (50–200%).
+- **High-resolution rendering:** up to 4K output in widescreen and 5120×2160 in ultrawide with adjustable internal rendering resolution (50–200%).
 - **Native widescreen:** original 4:3, 16:9 and 21:9 ultrawide Hor+ support, without stretching the image.
 - **Improved shadows:** higher-resolution shadow maps.
 - **SMAA anti-aliasing:** smoother edges with minimal loss of image detail.
 - **AMD FidelityFX CAS:** adjustable image sharpening.
 - **Anisotropic filtering:** up to 16× for sharper textures at oblique angles.
 - Windowed, borderless and fullscreen modes, VSync and an optional FPS counter.
+
+### Performance
+
+- Reduced CPU rendering overhead and texture processing stalls.
+- In v0.8.2 Linux benchmarks at 2560×1440, average performance improved by approximately 48.5% in combat with comparable rendering workloads and 58.9% across the tested gameplay sequence. Results vary by hardware and scene.
+- Gameplay remains capped at 60 FPS to preserve original game timing.
 
 ### Classic & Modern Controls
 
@@ -39,7 +46,7 @@ Two control schemes, designed for both keyboard and mouse and controllers.
 | Traditional targeting and aiming | Toggle lock-on, target switching and automatic target reacquisition |
 | Original gameplay feel | Movement while firing and mouse/right-stick manual aiming |
 
-Modern also offers a choice between a free camera and a camera that follows the locked-on target.
+Directional dodging takes priority over gunfire and sword attacks in Modern mode. Modern also offers a choice between a free camera and a camera that follows the locked-on target.
 
 ### Full Input Customization
 
@@ -48,6 +55,7 @@ Modern also offers a choice between a free camera and a camera that follows the 
 - Primary and secondary keyboard/mouse bindings.
 - Adjustable camera sensitivity, axis inversion, controller deadzones and vibration.
 - Dynamic keyboard/mouse, Xbox 360 and PlayStation button prompts.
+- Tutorial icons and instructions adapt to the active input device, control scheme and custom bindings in all three supported languages.
 
 ### Enhanced Interface
 
@@ -89,9 +97,25 @@ The first launch recompiles the game locally. Subsequent launches reuse the comp
 
 **Upgrading from v0.8.0 or v0.8.1** — Extract the entire new package into a writable folder and keep your existing `assets/` and `userdata/` folders alongside the executable. The first launch of v0.8.2 automatically recompiles the game for the new runtime. Your saves and settings stay in place. You do not need to clear the cache manually.
 
-### RecompLauncher
+### Steam Deck
 
-Select your European (EU/PAL) game ISO through Easy Setup when prompted. Keep the ISO available for subsequent launches. When updating a managed installation manually, preserve `recompdata/` and the existing launcher profile.
+The native Linux package is intended to run on Steam Deck without Proton.
+
+1. Download and extract the Linux package in Desktop Mode.
+2. Place your supported game ISO in `assets/` as `Crimson Sea.iso`.
+3. Add `CrimsonSea` to Steam as a non-Steam game, without forcing a compatibility tool.
+4. Return to Gaming Mode and launch the game.
+
+**Suggested starting settings:**
+
+| Setting | Recommended value |
+| --- | --- |
+| Resolution | 1280 × 720 |
+| Aspect ratio | 16:9 |
+| Frame rate | 60 FPS |
+| Internal render scale | 100% |
+| Anti-aliasing | SMAA |
+| Display mode | Fullscreen |
 
 ### Supported Disc
 
@@ -110,7 +134,7 @@ Linux also requires the system C++ runtime, zlib and the Vulkan loader. A defini
 
 ## Current Status & Known Issues
 
-The v0.8.2 changes have been tested on Linux. Testing has covered the opening sections and combat in Quest 01. Full campaign compatibility is still to be verified.
+The v0.8.2 changes have been tested on Linux. The previous v0.8.1 release was tested on Windows and Linux; native Windows and Steam Deck validation of v0.8.2 is pending. Testing has covered the opening sections and combat in Quest 01. Full campaign compatibility is still to be verified.
 
 - Gameplay is capped at 60 FPS to preserve the original game timing.
 - Modern manual aim is stationary; normal firing supports movement.
