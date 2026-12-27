@@ -18,11 +18,7 @@
 #define CS_ICONS_HAS_IMGUI 1
 #endif
 
-#ifdef _WIN32
-#include "platform/png_windows.h"
-#else
 #include "app/image_decode.h"
-#endif
 #include "core/input.h"
 #include "core/log.h"
 #include "game/kbm_input.h"
