@@ -702,49 +702,53 @@ void FormatDisplayMode(char* buf, size_t n) {
 
 void StepDisplayMode(X86Context&, uint8_t*, int delta) {
     const app::Settings& s = app::Get();
-    const int aspect_idx = display_menu::EffectiveAspectIndex(s);
-    const int res_idx = display_menu::EffectiveResolutionIndex(s);
-    const char* aspect = (aspect_idx == 0) ? "4:3" : "16:9";
-    const uint32_t h = (res_idx >= 0) ? display_menu::kResHeights[res_idx] : 0u;
     const int next = (DisplayModeIndex(s.display_mode) + delta + display_menu::kNumDisplayModes) %
                      display_menu::kNumDisplayModes;
-    display_menu::ApplyAndPersist(aspect, h, display_menu::kDisplayModes[next]);
+    display_menu::SetDisplayMode(display_menu::kDisplayModes[next]);
 }
 
 void FormatResolution(char* buf, size_t n) {
     const app::Settings& s = app::Get();
+    const app::Mode out = app::Output();
     const int aspect_idx = display_menu::EffectiveAspectIndex(s);
     const int res_idx = display_menu::EffectiveResolutionIndex(s);
     if (res_idx >= 0) {
         const uint32_t h = display_menu::kResHeights[res_idx];
-        const uint32_t w = (aspect_idx == 0) ? (h * 4u / 3u) : (h * 16u / 9u);
+        const uint32_t w = (out.height == h && out.width > 0)
+                               ? out.width
+                               : display_menu::ResolutionWidthForAspect(h, aspect_idx);
         std::snprintf(buf, n, "%s (%ux%u)", display_menu::kResLabels[res_idx], w, h);
     } else {
-        std::snprintf(buf, n, "%ux%u", s.width, s.height);
+        std::snprintf(buf, n, "%ux%u", out.width, out.height);
     }
 }
 
 void StepResolution(X86Context&, uint8_t*, int delta) {
     const app::Settings& s = app::Get();
-    const int aspect_idx = display_menu::EffectiveAspectIndex(s);
-    const char* aspect = (aspect_idx == 0) ? "4:3" : "16:9";
     const int cur = std::max(0, display_menu::EffectiveResolutionIndex(s));
     const int next = (cur + delta + display_menu::kNumResHeights) % display_menu::kNumResHeights;
-    display_menu::ApplyAndPersist(aspect, display_menu::kResHeights[next], s.display_mode);
+    display_menu::ApplyAndPersist(s.aspect_ratio.c_str(), display_menu::kResHeights[next], s.display_mode);
 }
 
 void FormatAspectRatio(char* buf, size_t n) {
-    const int idx = display_menu::EffectiveAspectIndex(app::Get());
-    std::snprintf(buf, n, "%s", idx == 0 ? "4:3" : "16:9");
+    const app::Settings& s = app::Get();
+    const int idx = display_menu::EffectiveAspectIndex(s);
+    const char* label = (idx == 0) ? "4:3" : (idx == 2) ? "21:9" : "16:9";
+    if (display_menu::AspectOptionIndex(s) == 0) {
+        std::snprintf(buf, n, "Auto (%s)", label);
+    } else {
+        std::snprintf(buf, n, "%s", label);
+    }
 }
 
-void StepAspectRatio(X86Context&, uint8_t*, int) {
+void StepAspectRatio(X86Context&, uint8_t*, int delta) {
     const app::Settings& s = app::Get();
-    const int cur = display_menu::EffectiveAspectIndex(s);
+    const int cur = display_menu::AspectOptionIndex(s);
+    const int next = (cur + delta + display_menu::kNumAspectOptions) % display_menu::kNumAspectOptions;
     const int res_idx = display_menu::EffectiveResolutionIndex(s);
     const uint32_t h = (res_idx >= 0) ? display_menu::kResHeights[res_idx] :
                                         (s.height ? s.height : app::Output().height);
-    display_menu::ApplyAndPersist(cur == 0 ? "16:9" : "4:3", h, s.display_mode);
+    display_menu::ApplyAndPersist(display_menu::kAspectOptions[next], h, s.display_mode);
 }
 
 void FormatRenderScale(char* buf, size_t n) {
@@ -976,7 +980,7 @@ constexpr int kNumCameraControlsItems =
 constexpr OptionPageItem kDisplayGraphicsItems[] = {
     {"Display Mode", "Anzeigemodus", "Mode d'affichage", "Windowed, borderless, or fullscreen mode.", "Fenster-, rahmenloser oder Vollbildmodus.", "Mode fenetre, sans bordure ou plein ecran.", FormatDisplayMode, StepDisplayMode},
     {"Resolution", "Aufloesung", "Resolution", "Output window and swapchain resolution.", "Ausgabeaufloesung des Fensters.", "Resolution d'affichage.", FormatResolution, StepResolution},
-    {"Aspect Ratio", "Seitenverhaeltnis", "Format d'image", "4:3 original or 16:9 widescreen.", "4:3 Original oder 16:9 Breitbild.", "Format 4:3 original ou 16:9 large.", FormatAspectRatio, StepAspectRatio},
+    {"Aspect Ratio", "Seitenverhaeltnis", "Format d'image", "Auto, 4:3 original, 16:9 widescreen, or 21:9 ultrawide.", "Auto, 4:3 Original, 16:9 Breitbild oder 21:9 Ultrawide.", "Auto, 4:3 original, 16:9 large ou 21:9 ultralarge.", FormatAspectRatio, StepAspectRatio},
     {"Render Scale", "Render-Skalierung", "Echelle de rendu", "Internal 3D rendering resolution scale.", "Interne 3D-Rendering-Skalierung.", "Echelle de rendu 3D interne.", FormatRenderScale, StepRenderScale},
     {"VSync", "VSync", "Synchro vert.", "Synchronize frame presentation with display.", "Bildausgabe mit Monitor synchronisieren.", "Synchronisation verticale.", FormatVsync, StepVsync},
     {"SMAA", "SMAA", "SMAA", "Subpixel morphological anti-aliasing.", "SMAA-Kantenglaettung.", "Anticrenelage SMAA.", FormatSmaa, StepSmaa},

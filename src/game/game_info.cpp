@@ -117,7 +117,18 @@ const app::IndexedTextureOverlay kDebrisOverlay{
 };
 
 float CrimsonSeaHostAspect() {
-    return app::Widescreen() ? (16.0f / 9.0f) : 0.0f;
+    if (!app::Widescreen()) return 0.0f;
+    const app::Settings& s = app::Get();
+    if (s.ultrawide && s.aspect_ratio == "21:9") {
+        // Match real 21:9 panel ratios (2560x1080, 3440x1440, 5120x2160) instead
+        // of literal 7:3 so the widened frame fills edge-to-edge without thin bars.
+        const app::Mode out = app::Output();
+        if (out.height > 0) {
+            const float aspect = float(out.width) / float(out.height);
+            if (aspect >= 2.25f && aspect <= 2.45f) return aspect;
+        }
+    }
+    return app::TargetAspect();
 }
 
 void LoadGameSettings(const void* table) {

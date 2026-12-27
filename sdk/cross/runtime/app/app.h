@@ -65,6 +65,17 @@ struct Mode {
 Mode Desktop();
 Mode Output();
 
+// Standard 21:9 ultrawide width for supported preset heights, or 0 for custom heights.
+constexpr uint32_t UltrawideWidthForHeight(uint32_t height) {
+    switch (height) {
+        case 720: return 1680;
+        case 1080: return 2560;
+        case 1440: return 3440;
+        case 2160: return 5120;
+        default: return 0;
+    }
+}
+
 // Width of a standard resolution level for the selected picture shape.
 // Preserve custom sizes and the zero pair representing Auto.
 constexpr Mode ResolutionForAspect(Mode mode, std::string_view aspect) {
@@ -72,9 +83,11 @@ constexpr Mode ResolutionForAspect(Mode mode, std::string_view aspect) {
         case 720: case 1080: case 1440: case 2160: {
             const uint32_t wide = mode.height * 16 / 9;
             const uint32_t standard = mode.height * 4 / 3;
-            if (mode.width == wide || mode.width == standard) {
+            const uint32_t ultrawide = UltrawideWidthForHeight(mode.height);
+            if (mode.width == wide || mode.width == standard || mode.width == ultrawide) {
                 if (aspect == "4:3") mode.width = standard;
-                if (aspect == "16:9") mode.width = wide;
+                else if (aspect == "16:9") mode.width = wide;
+                else if (aspect == "21:9") mode.width = ultrawide;
             }
             break;
         }

@@ -19,6 +19,7 @@ const app::DisplayMode kDisplayModes[kNumDisplayModes] = {
     app::DisplayMode::Fullscreen,
 };
 const char* const kDisplayModeLabels[kNumDisplayModes] = {"Windowed", "Borderless", "Fullscreen"};
+const char* const kAspectOptions[kNumAspectOptions] = {"auto", "4:3", "16:9", "21:9"};
 const uint32_t kResHeights[kNumResHeights] = {720, 1080, 1440, 2160};
 const char* const kResLabels[kNumResHeights] = {"720p", "1080p", "1440p", "2160p"};
 const uint32_t kRenderScales[kNumRenderScales] = {50, 75, 100, 125, 150, 200};
@@ -55,10 +56,37 @@ bool& FpsCounterOption() {
     return s_fps_counter;
 }
 
+namespace {
+
+constexpr float kUltrawideAspectThreshold = 2.1f;
+
+int AspectIndexForRatio(uint32_t width, uint32_t height) {
+    if (!height) return 1;
+    if (width * 2u < height * 3u) return 0;
+    const float aspect = float(width) / float(height);
+    return (aspect >= kUltrawideAspectThreshold) ? 2 : 1;
+}
+
+}  // namespace
+
+int AspectOptionIndex(const app::Settings& s) {
+    if (s.aspect_ratio == "4:3") return 1;
+    if (s.aspect_ratio == "16:9") return 2;
+    if (s.aspect_ratio == "21:9") return 3;
+    return 0;
+}
+
+int DesktopAspectIndex() {
+    const app::Mode desktop = app::Desktop();
+    return AspectIndexForRatio(desktop.width, desktop.height);
+}
+
 int EffectiveAspectIndex(const app::Settings& s) {
     if (s.aspect_ratio == "4:3") return 0;
     if (s.aspect_ratio == "16:9") return 1;
-    return app::Widescreen() ? 1 : 0;
+    if (s.aspect_ratio == "21:9") return 2;
+    if (!app::Widescreen()) return 0;
+    return (app::TargetAspect() >= kUltrawideAspectThreshold) ? 2 : 1;
 }
 
 int EffectiveResolutionIndex(const app::Settings& s) {
@@ -69,12 +97,33 @@ int EffectiveResolutionIndex(const app::Settings& s) {
     return -1;
 }
 
+uint32_t ResolutionWidthForAspect(uint32_t height, int aspect_idx) {
+    if (aspect_idx == 0) return height * 4u / 3u;
+    if (aspect_idx == 2) {
+        const uint32_t preset = app::UltrawideWidthForHeight(height);
+        return preset ? preset : (height * 21u / 9u);
+    }
+    return height * 16u / 9u;
+}
+
+void SetDisplayMode(app::DisplayMode mode) {
+    app::Get().display_mode = mode;
+    app::ApplyDisplay();
+    app::Save();
+}
+
 void ApplyAndPersist(const char* aspect, uint32_t height, app::DisplayMode mode) {
     app::Settings& s = app::Get();
-    s.aspect_ratio = aspect;
+    const std::string_view ar = aspect ? std::string_view(aspect) : std::string_view("auto");
+    s.aspect_ratio = std::string(ar);
+    if (ar == "21:9" || ar == "auto") s.ultrawide = true;
     s.display_mode = mode;
     if (height > 0) {
-        const uint32_t w = (aspect[0] == '4') ? (height * 4 / 3) : (height * 16 / 9);
+        int aspect_idx = DesktopAspectIndex();
+        if (ar == "4:3") aspect_idx = 0;
+        else if (ar == "16:9") aspect_idx = 1;
+        else if (ar == "21:9") aspect_idx = 2;
+        const uint32_t w = ResolutionWidthForAspect(height, aspect_idx);
         const app::Mode resolved = app::ResolutionForAspect({w, height}, s.aspect_ratio);
         s.width = resolved.width;
         s.height = resolved.height;
