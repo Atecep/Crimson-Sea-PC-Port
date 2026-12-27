@@ -299,17 +299,26 @@ Prompts ResolvePrompts() {
     // Menus bypass the gameplay profiles in TranslatePad. In a modal
     // message the guest X cell is an advance cue, not an interaction.
     struct Cue { const char* button; Action action; const char* menuKey; };
-    const Cue cues[] = {
+    Cue cues[] = {
         {"A", Jump, "Return"}, {"B", Dash, "Escape"},
         {modern && message ? "A" : "X", modern ? (message ? Jump : Interact) : Shoot, "E"},
         {"Y", Sword, "F"}, {"LB", Power, "Q"}, {"RB", modern ? Lock : Cycle, "R"},
     };
+    // Tutorial input stays modal. Only inline teaching glyphs use
+    // gameplay bindings. X remains the separate advance prompt.
+    uint32_t tutorial = menu ? kbm_input::TutorialCells() : 0;
+    constexpr uint32_t x = 1u << 2, white = 1u << 4;
+    if (tutorial & x) {
+        tutorial = (tutorial & ~x) | white;
+        cues[4] = {modern ? "RT" : "X", Shoot, "Q"};
+    }
     static_assert(std::size(cues) == kCells.size());
     for (size_t i = 0; i < kCells.size(); ++i) {
         const auto& cue = cues[i];
-        if (pad) result.labels[i] = menu ? std::string_view(cue.button)
+        const bool fixed = menu && !(tutorial & (1u << i));
+        if (pad) result.labels[i] = fixed ? std::string_view(cue.button)
                                          : controller_bindings::PhysicalButton(cue.button, modern);
-        else result.labels[i] = menu ? cue.menuKey : PrimaryLabel(cue.action, modern);
+        else result.labels[i] = fixed ? cue.menuKey : PrimaryLabel(cue.action, modern);
     }
     return result;
 }

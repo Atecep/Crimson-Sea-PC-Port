@@ -47,6 +47,8 @@ std::atomic_bool s_in_gameplay{false};
 std::atomic_bool s_paused{false};
 bool s_player_dispatched = false;
 std::atomic_bool s_player_control{false};
+std::atomic_uint32_t s_tutorial_cells{0};
+bool s_tutorial_drawn = false;
 bool s_dialog_dispatched = false;
 std::atomic_bool s_in_dialog{false};
 bool s_press_start_dispatched = false;
@@ -185,6 +187,10 @@ bool IsModernScheme() { return s_modern_scheme; }
 void NotePlayerDispatch() { s_player_dispatched = true; }
 bool InMessageContext() { return !InMenuContext() && (s_in_dialog.load() || !s_player_control.load()); }
 
+uint32_t TutorialCells() {
+    return s_in_gameplay && !s_paused ? s_tutorial_cells.load(std::memory_order_relaxed) : 0;
+}
+
 bool UsingController() { return s_controller_override; }
 bool InMenuContext() {
     return !s_in_gameplay || s_paused || (!s_player_control.load() && !s_in_dialog.load());
@@ -322,6 +328,9 @@ static void TranslatePad(int port, input::Pad& pad, input::MovieControls& contro
     controller_bindings::RecordRawPad(port, pad);
     s_player_control.store(s_player_dispatched);
     s_player_dispatched = false;
+    if (!s_tutorial_drawn && s_tutorial_cells.load(std::memory_order_relaxed))
+        s_tutorial_cells.store(0, std::memory_order_relaxed);
+    s_tutorial_drawn = false;
     s_in_dialog.store(s_dialog_dispatched);
     s_dialog_dispatched = false;
     s_in_press_start.store(s_press_start_dispatched);
@@ -649,6 +658,42 @@ X86_FUNC(sub_000125A0) {
             input::ConsumeMouseDelta(drop_x, drop_y);
         }
     }
+}
+
+// Only the tutorial window (sub_0011CF00) shares its inline X glyph
+// with the separate advance sprite. Keep that sprite on the menu binding.
+// The text builder consumes the glyph codes synchronously, before Vulkan
+// resolves the atlas on the render thread.
+X86_EXTERN_FUNC(__imp__sub_000480D0);
+X86_FUNC(sub_000480D0) {
+    using namespace kbm_input;
+    if (kernel::R32(ctx.esp) != 0x0011CF3Fu || !s_in_gameplay || s_paused || !InMenuContext()) {
+        __imp__sub_000480D0(ctx, base);
+        return;
+    }
+
+    const uint32_t text = kernel::R32(ctx.esp + 8);
+    uint32_t cells = 0;
+    uint8_t* shoot = nullptr;
+    if (text) {
+        for (auto* p = base + text; *p; ++p) {
+            if (*p != 0xF0 || p[1] < 0x40 || p[1] > 0x45) continue;
+            ++p;
+            cells |= 1u << (*p - 0x40);
+            if (*p == 0x42) shoot = p;
+        }
+    }
+    // The shooting lesson has one X and no White. Borrow White only
+    // while laying out that line, then restore the localized source.
+    if (cells & (1u << 4)) {
+        shoot = nullptr;
+        cells &= ~(1u << 2);
+    }
+    if (shoot) *shoot = 0x44;
+    s_tutorial_drawn = true;
+    s_tutorial_cells.store(cells, std::memory_order_relaxed);
+    __imp__sub_000480D0(ctx, base);
+    if (shoot) *shoot = 0x42;
 }
 
 X86_FUNC(sub_0028F020) {

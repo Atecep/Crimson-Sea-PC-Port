@@ -28,6 +28,7 @@ void SetModernScheme(bool modern);
 
 bool UsingController();
 bool InMenuContext();
+uint32_t TutorialCells();
 void NotePlayerDispatch();
 bool InMessageContext();
 
