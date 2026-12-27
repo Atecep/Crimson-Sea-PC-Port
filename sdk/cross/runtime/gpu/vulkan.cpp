@@ -583,6 +583,8 @@ private:
     VkImageView activeColor_ = VK_NULL_HANDLE, activeDepth_ = VK_NULL_HANDLE;
     bool targetPassActive_ = false;
     VkPipeline activeDrawPipeline_ = VK_NULL_HANDLE;
+    VkBuffer activeIndexBuffer_ = VK_NULL_HANDLE;
+    VkIndexType activeIndexType_ = VK_INDEX_TYPE_UINT16;
     VkViewport activeViewport_{};
     VkRect2D activeScissor_{};
     std::array<float, 4> activeBlend_{};
@@ -1085,9 +1087,12 @@ bool VulkanBackend::PrepareVisibility(const State& s) {
 }
 bool VulkanBackend::WaitFrame(Frame& f) {
     if (f.fencePending) {
+        const bool trace = diag::Uncapped() && video_trace::RenderEnabled();
+        const auto start = trace ? video_trace::Now() : 0;
         const VkResult result = CompleteFrameFence(f.fencePending, [&] {
             return vkWaitForFences(device_, 1, &f.fence, VK_TRUE, UINT64_MAX);
         });
+        if (trace) video_trace::RenderEvent("vk_fence_wait", presents_, video_trace::Now() - start);
         if (!CheckSyncResult("vkWaitForFences", result)) return false;
         CollectVisibility(f);
         if (timingQueries_) {
@@ -1507,7 +1512,7 @@ VkResult VulkanBackend::CreateSwapchain() {
         extent = {std::clamp(drawable.width, caps.minImageExtent.width, caps.maxImageExtent.width),
                   std::clamp(drawable.height, caps.minImageExtent.height, caps.maxImageExtent.height)};
     }
-    const bool vsync = app::Get().vsync;
+    const bool vsync = !diag::Uncapped() && app::Get().vsync;
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!vsync) {
         uint32_t count = 0;
@@ -1629,7 +1634,7 @@ bool VulkanBackend::ResizeSwapIfNeeded() {
     if (!surface_) return true;
     const VkExtent2D drawable = DrawableExtent();
     if (!drawable.width || !drawable.height || app::platform::IsMinimized()) return false;
-    if (swapchain_ && !swapStale_ && app::Get().vsync == swapVsync_ &&
+    if (swapchain_ && !swapStale_ && (!diag::Uncapped() && app::Get().vsync) == swapVsync_ &&
         drawable.width == swapDrawable_.width && drawable.height == swapDrawable_.height)
         return true;
     const VkResult result = CreateSwapchain();
@@ -2849,6 +2854,7 @@ void VulkanBackend::EndPass() {
     if (!targetPassActive_) return;
     targetPassActive_ = false;
     activeDrawPipeline_ = VK_NULL_HANDLE;
+    activeIndexBuffer_ = VK_NULL_HANDLE;
     drawStateSet_ = false;
     vkCmdEndRenderPass(Cmd());
 }
@@ -2883,20 +2889,39 @@ void VulkanBackend::SetViewportScissor(const State& s, GuestExtent size, uint32_
     }
 }
 bool VulkanBackend::DrawGeometry(const Assembled& a) {
-    VkBuffer bufs[16]; VkDeviceSize offs[16]{};
-    for (uint32_t i = 0; i < a.buffer_count; i++) {
-        Alloc vb = UploadAlloc(a.buffers[i].bytes, 16); if (!vb.cpu) return false;
-        std::memcpy(vb.cpu, a.buffers[i].src, a.buffers[i].bytes); bufs[i] = vb.buffer; offs[i] = vb.off;
+    // One segment allocation for the entire draw. Keep the alignment of
+    // individual vertex bindings and the original index width/base vertex.
+    VkBuffer bufs[16];
+    VkDeviceSize offs[16];
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < a.buffer_count; ++i) {
+        offs[i] = bytes;
+        bytes = (bytes + a.buffers[i].bytes + 15) & ~uint64_t(15);
+    }
+    const uint64_t ibytes = a.topology == Topology::Points ? 0 : uint64_t(a.index_count) * (a.index16 ? 2 : 4);
+    Alloc upload = UploadAlloc(bytes + ibytes, 16);
+    if (!upload.cpu) return false;
+    for (uint32_t i = 0; i < a.buffer_count; ++i) {
+        std::memcpy(upload.cpu + offs[i], a.buffers[i].src, a.buffers[i].bytes);
+        bufs[i] = upload.buffer;
+        offs[i] += upload.off;
     }
     if (a.buffer_count) vkCmdBindVertexBuffers(Cmd(), 0, a.buffer_count, bufs, offs);
     if (a.topology == Topology::Points) {
         vkCmdDraw(Cmd(), 4, a.draw_count, 0, 0);
     } else if (a.index_count) {
-        uint32_t ibytes = a.index_count * (a.index16 ? 2 : 4);
-        Alloc ib = UploadAlloc(ibytes, 4); if (!ib.cpu) return false;
-        std::memcpy(ib.cpu, a.index_src, ibytes);
-        vkCmdBindIndexBuffer(Cmd(), ib.buffer, ib.off, a.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(Cmd(), a.index_count, 1, 0, a.base_vertex, 0);
+        std::memcpy(upload.cpu + bytes, a.index_src, ibytes);
+        // The aligned upload offset is an integral number of indices. Keep
+        // the binding for consecutive draws in this pass, including overflow
+        // allocations only while the same buffer is still bound.
+        const VkIndexType type = a.index16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+        if (upload.buffer != activeIndexBuffer_ || type != activeIndexType_) {
+            vkCmdBindIndexBuffer(Cmd(), upload.buffer, 0, type);
+            activeIndexBuffer_ = upload.buffer;
+            activeIndexType_ = type;
+        }
+        const uint32_t firstIndex = uint32_t((upload.off + bytes) / (a.index16 ? 2 : 4));
+        vkCmdDrawIndexed(Cmd(), a.index_count, 1, firstIndex, a.base_vertex, 0);
     } else vkCmdDraw(Cmd(), a.draw_count, 1, 0, 0);
     return true;
 }
@@ -4142,7 +4167,8 @@ void VulkanBackend::RenderUi(VkCommandBuffer cmd, std::span<const app::ButtonPro
 void VulkanBackend::LogPerf() {
     perfFrames_++;
     double el = VkPerfMs(perfT_);
-    if (el < 1000.0) return;
+    if (diag::Uncapped() ? perfFrames_ < 60 : el < 1000.0) return;
+    if (diag::Uncapped()) LOGR("perf: through present %llu", (unsigned long long)presents_);
     VkPerf& p = g_vkPerf;
     double n = double(perfFrames_);
     double host = p.draw + p.present + p.clear + p.copy;

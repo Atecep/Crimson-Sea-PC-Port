@@ -6,9 +6,18 @@
 // diagnostics switched on by environment variables, read once
 namespace diag {
 
+// Process-only diagnostic. Keep persisted settings and the native menus unchanged.
+inline bool Uncapped() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("CRIMSON_SEA_UNCAPPED");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    return enabled;
+}
+
 // XBE_PERF set: perf log lines once a second and the read-backs named
 inline bool Perf() {
-    static const bool on = std::getenv("XBE_PERF") != nullptr;
+    static const bool on = Uncapped() || std::getenv("XBE_PERF") != nullptr;
     return on;
 }
 

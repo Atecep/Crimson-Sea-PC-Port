@@ -1,6 +1,7 @@
 // The host on Linux and Windows Vulkan: SDL3 window, event loop and boot.
 #if !defined(_WIN32) || defined(XBE_VK_TARGET)
 
+#include "core/diag.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #if defined(_WIN32)
@@ -457,6 +458,7 @@ void OpenGameWindow(bool apply) {
 }
 
 void Pace() {
+    if (diag::Uncapped()) return;
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();
     const uint32_t cap = NormalizeFpsCap(Get().fps_cap);
@@ -551,6 +553,7 @@ int main(int argc, char** argv) {
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
     else app::LogSystem();
 
+    if (diag::Uncapped()) LOGR("diagnostic: frame pacing disabled, requesting non-VSync presentation");
     app::GameFiles game;
 #ifdef XBE_PORTABLE_GUEST
     if (!app::PreparePortableGuest(game)) return 1;

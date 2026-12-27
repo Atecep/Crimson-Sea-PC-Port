@@ -215,8 +215,23 @@ struct IndexBounds {
 // the declaration's register layout, or the one an FVF handle stands for, built into fvf_layout
 const VertexShader* PickLayout(const State& s, VertexShader& fvf_layout) {
     if (std::any_of(s.streams.begin(), s.streams.end(), [](const auto& stream) { return stream.data != 0; })) {
-        for (size_t i = 0; i < s.streams.size(); ++i)
-            if (s.streams[i].data) fvf_layout.inputs[i] = {int(i), 0, s.streams[i].type};
+        for (size_t i = 0; i < s.streams.size(); ++i) {
+            const auto& st = s.streams[i];
+            if (!st.data) continue;
+            // Interleaved push attributes share a snapshot. Use a single input
+            // binding so sparse gathers and dense uploads both copy it once.
+            size_t slot = i;
+            if (st.offset) {
+                for (size_t j = 0; j < i; ++j) {
+                    const auto& base = s.streams[j];
+                    if (base.data == st.data && base.stride == st.stride && !base.offset) {
+                        slot = j;
+                        break;
+                    }
+                }
+            }
+            fvf_layout.inputs[i] = {int(slot), slot == i ? 0u : st.offset, st.type};
+        }
         return &fvf_layout;
     }
     if (!(s.vs_handle & 1)) {
@@ -285,8 +300,12 @@ bool RangeMapped(const State& s, const Inputs& inputs, const DrawRange& d) {
     constexpr uint64_t kPage = 0x1000;
     constexpr int kMaxReports = 8;
     static std::atomic<int> reports{0};
+    uint32_t checked = 0;
     for (int k = 0; k < inputs.nregs; k++) {
         const auto& in = inputs.layout.inputs[size_t(inputs.regs[k])];
+        const uint32_t bit = 1u << in.stream;
+        if (checked & bit) continue;
+        checked |= bit;
         const auto& st = s.streams[size_t(in.stream)];
         uint32_t stride = StrideOf(s, inputs.layout, in);
         uint32_t data = StreamData(st);
@@ -447,6 +466,10 @@ bool AssembleConverted(const State& s, const Inputs& inputs, const DrawRange& d,
 }
 
 }  // namespace
+
+uint32_t VertexFetchBytes(uint32_t type) {
+    return HostFormat(type).bytes;
+}
 
 void FvfInputs(uint32_t fvf, VertexShader& vs) {
     vs.inputs.fill({});

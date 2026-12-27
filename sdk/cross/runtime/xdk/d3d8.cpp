@@ -2417,15 +2417,18 @@ std::array<uint32_t, 16> g_array_offsets{}, g_array_formats{};
 
 uint32_t ReservePushVertices(uint64_t bytes) {
     static push::VertexRingCursor cursor;
-    static uint32_t ring = 0, fences[2]{};
+    static push::VertexRingFences fences;
+    static uint32_t ring = 0;
     if (!ring) ring = mem::AllocSystem(2 * cursor.half, 64);
     if (!ring) return 0;
-    const uint32_t previous = cursor.bank;
     const uint32_t offset = cursor.Reserve(bytes);
     if (offset == UINT32_MAX) return 0;
-    if (cursor.bank != previous && g_backend) {
-        fences[previous] = g_backend->Fence();
-        g_backend->WaitFence(fences[cursor.bank]);
+    const uint32_t wait = g_backend ? fences.Acquire(offset, uint32_t(bytes), *g_backend) : 0;
+    if (wait) {
+        const bool trace = diag::Uncapped() && video_trace::RenderEnabled();
+        const auto start = trace ? video_trace::Now() : 0;
+        g_backend->WaitFence(wait);
+        if (trace) video_trace::RenderEvent("push_ring_wait", g_presents.load(), video_trace::Now() - start);
     }
     return ring + offset;
 }
@@ -2439,6 +2442,7 @@ void DrawPushArrays(uint32_t prim, uint32_t start, uint32_t count, const uint16_
         last = *hi;
     }
     std::array<gpu::State::Stream, 16> streams{};
+    uint8_t owner[16]{}, displacement[16]{};
     uint64_t room = 0;
     const uint64_t span = uint64_t(last) - first + 1;
     auto aligned = [](uint64_t n) { return (n + 63) & ~uint64_t(63); };
@@ -2459,15 +2463,36 @@ void DrawPushArrays(uint32_t prim, uint32_t start, uint32_t count, const uint16_
             return;
         }
         streams[i] = {.stride = stride, .data = data, .type = type};
-        room += aligned(bytes);
+        // Each attribute used to copy span * stride, even for the same
+        // interleaved record. Only share fully contained, aligned fetches.
+        owner[i] = uint8_t(i);
+        const uint32_t width = gpu::VertexFetchBytes(type);
+        if (width && !(stride & 3)) {
+            for (size_t j = 0; j < i; ++j) {
+                if (streams[j].stride != stride || owner[j] != j) continue;
+                const uint32_t delta = data - streams[j].data;
+                if (delta && !(delta & 3) && delta < stride && width <= stride - delta) {
+                    owner[i] = uint8_t(j);
+                    displacement[i] = uint8_t(delta);
+                    break;
+                }
+            }
+        }
+        if (owner[i] == i) room += aligned(bytes);
     }
     // Reserve before copying anything. On fallback keep every original DMA
     // base so that start and unadjusted indices apply to all streams alike.
     uint32_t dest = ReservePushVertices(room);
     const bool need_sync = !dest;
     if (dest) {
-        for (auto& stream : streams) {
+        for (size_t i = 0; i < streams.size(); ++i) {
+            auto& stream = streams[i];
             if (!stream.stride) continue;
+            if (owner[i] != i) {
+                stream.offset = displacement[i];
+                stream.data = streams[owner[i]].data;
+                continue;
+            }
             const uint32_t bytes = uint32_t(span * stream.stride);
             std::memcpy(HostPtr(dest), HostPtr(stream.data + first * stream.stride), bytes);
             stream.data = dest;
