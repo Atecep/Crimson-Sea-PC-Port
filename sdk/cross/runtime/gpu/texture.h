@@ -51,6 +51,9 @@ uint32_t LevelOffset(const TextureDesc& d, uint32_t level);
 uint32_t FaceSize(const TextureDesc& d);  // cube face stride
 uint32_t TotalSize(const TextureDesc& d);
 
+// Tightly packed BGRA output for a two-dimensional swizzled P8 level.
+void ExpandP8(const uint8_t* src, uint32_t w, uint32_t h, const uint32_t* palette, uint8_t* dst);
+
 // converts one level (one face) from guest memory into what Host describes, rows tightly packed
 void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint8_t* guest, const uint32_t* palette,
                  std::vector<uint8_t>& out, uint32_t& row_pitch);

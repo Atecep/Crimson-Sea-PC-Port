@@ -327,6 +327,31 @@ uint32_t FaceSize(const TextureDesc& d) { return (LevelOffset(d, d.levels) + 127
 
 uint32_t TotalSize(const TextureDesc& d) { return d.cube ? FaceSize(d) * 6 : LevelOffset(d, d.levels); }
 
+void ExpandP8(const uint8_t* src, uint32_t w, uint32_t h, const uint32_t* palette, uint8_t* dst) {
+    // In a rectangular Morton layout each axis advances by subtracting
+    // its mask. Four adjacent pixels occupy offsets 0,1,4,5 when h >= 2.
+    uint32_t mx, my, mz;
+    SwizzleMasks(w, h, 1, mx, my, mz);
+    uint32_t row = 0;
+    for (uint32_t y = 0; y < h; ++y, row = (row - my) & my) {
+        uint32_t col = 0;
+        if (w >= 4 && h >= 2) {
+            const uint32_t groups = mx & ~5u;
+            for (uint32_t x = 0; x < w; x += 4, col = (col - groups) & groups) {
+                const auto* i = src + (row | col);
+                const uint32_t pixels[] = {palette[i[0]], palette[i[1]], palette[i[4]], palette[i[5]]};
+                std::memcpy(dst, pixels, 16);
+                dst += 16;
+            }
+        } else {
+            for (uint32_t x = 0; x < w; ++x, col = (col - mx) & mx) {
+                std::memcpy(dst, &palette[src[row | col]], 4);
+                dst += 4;
+            }
+        }
+    }
+}
+
 void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint8_t* guest, const uint32_t* palette,
                  std::vector<uint8_t>& out, uint32_t& row_pitch) {
     const FormatInfo& f = Format(d.format);
@@ -361,6 +386,16 @@ void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint
     row_pitch = w * decoded_bpp;
     out.resize(size_t(row_pitch) * h * z);
     uint32_t bpp = f.bits / 8;
+    if (d.format == 0x0B && palette && !d.linear && z == 1 && std::has_single_bit(w) && std::has_single_bit(h)) {
+        ExpandP8(src, w, h, palette, out.data());
+        FlipSigns(d.sign, out);
+        return;
+    }
+    if (d.format == 0x12 && d.linear && !d.sign) {
+        for (uint32_t y = 0; y < h; ++y)
+            std::memcpy(out.data() + size_t(y) * row_pitch, src + size_t(y) * d.pitch, row_pitch);
+        return;
+    }
     if (y16 && d.linear) {
         for (uint32_t y = 0; y < h; ++y)
             std::memcpy(out.data() + size_t(y) * row_pitch, src + size_t(y) * d.pitch, row_pitch);

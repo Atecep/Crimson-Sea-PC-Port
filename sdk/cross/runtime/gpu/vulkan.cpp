@@ -262,7 +262,16 @@ uint64_t MemSig(uint32_t data, uint32_t total) {
     for (uint32_t i = 0; i < 64; i++) sig = Hash(p + uint64_t(total - 64) * i / 63, 64, sig);
     return sig;
 }
+// Only optimal-tiled guest images share these allocations. A slot is
+// returned by DestroyImage after the existing deferred retirement.
+struct TextureBlock {
+    uint32_t type;
+    VkDeviceSize stride;
+    uint64_t free;
+};
 struct ImageRes {
+    VkDeviceSize offset = 0;
+    bool pooled = false;
     VkImage image = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE, srvView = VK_NULL_HANDLE, stencilView = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED; VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -301,9 +310,12 @@ struct TextureKeyHash {
 };
 struct Tex {
     ImageRes res; VkFormat fmt = VK_FORMAT_UNDEFINED;
+    uint32_t sourceBytes = 0;
     uint32_t levels = 1; uint64_t sig = 0, frame = 0, epoch = 0, revision = 0;
     uint64_t aliasIdentity = 0, aliasVersion = 0;
     std::vector<uint32_t> palette;
+    // Exact index bytes and effective palette for repeatedly updated P8 images.
+    std::vector<uint8_t> indexedSource;
     bool overlay_match = false;
     uint32_t overlay_variant = 0, overlay_scale = 1;
 };
@@ -507,7 +519,7 @@ private:
     // recorded-but-never-submitted; drop their stamps so they are never delivered.
     void DiscardRecordedLate();
     ImageRes CreateImage(uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                         uint32_t layers = 1, VkImageType type = VK_IMAGE_TYPE_2D, uint32_t mips = 1);
+                         uint32_t layers = 1, VkImageType type = VK_IMAGE_TYPE_2D, uint32_t mips = 1, bool guestTexture = false);
     VkImageView MakeView(VkImage image, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect,
                          uint32_t levels, uint32_t layers, VkComponentMapping components = {});
     void DestroyImage(ImageRes& r);
@@ -715,7 +727,10 @@ private:
         t.writeSeq = ++writeSeq_;
     }
     std::unordered_map<uint32_t, uint64_t> targetUsed_;
+    std::unordered_map<VkDeviceMemory, TextureBlock> textureBlocks_;
     std::unordered_map<TextureKey, Tex, TextureKeyHash> textures_;
+    // Rehash preserves nodes. Invalidate all stage pointers on eviction.
+    std::array<decltype(textures_)::value_type*, 4> recentTextures_{};
     std::unordered_map<uint32_t, Late> late_;
     // Recursive because Submit (which can run nested inside RecordLate's
     // PrepareCopySource flush) may need it on its D7 failure path while RecordLate
@@ -841,7 +856,7 @@ VkImageView VulkanBackend::MakeView(VkImage image, VkFormat fmt, VkImageViewType
     VkImageView view = VK_NULL_HANDLE; vkCreateImageView(device_, &ci, nullptr, &view); return view;
 }
 ImageRes VulkanBackend::CreateImage(uint32_t w, uint32_t h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                                    uint32_t layers, VkImageType type, uint32_t mips) {
+                                    uint32_t layers, VkImageType type, uint32_t mips, bool guestTexture) {
     // AuditDraw reads sampled BGRA uploads as well as render targets. Request
     // transfer-source capability when creating them, only in that diagnostic.
     if (fmt == kBgra && std::getenv("XBE_VK_AUDIT_DIR")) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -883,19 +898,49 @@ ImageRes VulkanBackend::CreateImage(uint32_t w, uint32_t h, VkFormat fmt, VkImag
                   ci.extent.width, ci.extent.height, ci.extent.depth, int(fmt), int(created));
         return r;
     }
-    VkMemoryRequirements mr; vkGetImageMemoryRequirements(device_, r.image, &mr);
+    VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+    VkMemoryRequirements2 requirements{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    requirements.pNext = &dedicated;
+    VkImageMemoryRequirementsInfo2 request{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2};
+    request.image = r.image;
+    vkGetImageMemoryRequirements2(device_, &request, &requirements);
+    const auto& mr = requirements.memoryRequirements;
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = mr.size; ai.memoryTypeIndex = FindMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     // D6: bail cleanly (destroying the partial image) when no type fits, allocation
     // fails, or the bind fails, instead of handing out an image bound to nothing.
-    const VkResult allocated = ai.memoryTypeIndex != UINT32_MAX
-        ? vkAllocateMemory(device_, &ai, nullptr, &r.mem) : VK_ERROR_FEATURE_NOT_PRESENT;
+    VkResult allocated = VK_ERROR_FEATURE_NOT_PRESENT;
+    VkMemoryDedicatedAllocateInfo single{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    single.image = r.image;
+    if (dedicated.requiresDedicatedAllocation || dedicated.prefersDedicatedAllocation) ai.pNext = &single;
+    if (ai.memoryTypeIndex != UINT32_MAX) {
+        if (guestTexture && !ai.pNext && mr.size <= 65536 && mr.alignment <= 65536) {
+            const auto stride = std::bit_ceil(std::max(mr.size, mr.alignment));
+            for (auto& [memory, block] : textureBlocks_) {
+                if (block.type != ai.memoryTypeIndex || block.stride != stride || !block.free) continue;
+                r.mem = memory;
+                r.offset = stride * std::countr_zero(block.free);
+                block.free &= block.free - 1;
+                r.pooled = true;
+                break;
+            }
+            if (!r.pooled) {
+                auto page = ai;
+                page.allocationSize = 64 * stride;
+                if (vkAllocateMemory(device_, &page, nullptr, &r.mem) == VK_SUCCESS) {
+                    textureBlocks_.emplace(r.mem, TextureBlock{ai.memoryTypeIndex, stride, UINT64_MAX - 1});
+                    r.pooled = true;
+                }
+            }
+        }
+        allocated = r.pooled ? VK_SUCCESS : vkAllocateMemory(device_, &ai, nullptr, &r.mem);
+    }
     if (allocated != VK_SUCCESS) {
         LOG_FIRST(8, "vulkan: image %ux%u format %d allocation of %llu bytes failed (%d)", r.w, r.h, int(fmt),
                   static_cast<unsigned long long>(mr.size), int(allocated));
         vkDestroyImage(device_, r.image, nullptr); r.image = VK_NULL_HANDLE; return r;
     }
-    if (vkBindImageMemory(device_, r.image, r.mem, 0) != VK_SUCCESS) { DestroyImage(r); return r; }
+    if (vkBindImageMemory(device_, r.image, r.mem, r.offset) != VK_SUCCESS) { DestroyImage(r); return r; }
     VkImageViewType vt = type == VK_IMAGE_TYPE_3D ? VK_IMAGE_VIEW_TYPE_3D : layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
     r.view = MakeView(r.image, fmt, vt, aspect, mips, type == VK_IMAGE_TYPE_3D ? 1 : layers, components);
     if (!r.view) { DestroyImage(r); return r; }
@@ -911,7 +956,14 @@ void VulkanBackend::DestroyImage(ImageRes& r) {
     if (r.srvView) vkDestroyImageView(device_, r.srvView, nullptr);
     if (r.view) vkDestroyImageView(device_, r.view, nullptr);
     if (r.image) vkDestroyImage(device_, r.image, nullptr);
-    if (r.mem) vkFreeMemory(device_, r.mem, nullptr);
+    if (r.pooled) {
+        auto& block = textureBlocks_.at(r.mem);
+        block.free |= uint64_t(1) << (r.offset / block.stride);
+        if (block.free == UINT64_MAX) {
+            textureBlocks_.erase(r.mem);
+            vkFreeMemory(device_, r.mem, nullptr);
+        }
+    } else if (r.mem) vkFreeMemory(device_, r.mem, nullptr);
     r = ImageRes{};
 }
 void VulkanBackend::DeferDestroyImage(ImageRes r) { if (r.image) Cur().garbage.push_back([this, r]() mutable { DestroyImage(r); }); }
@@ -2098,6 +2150,7 @@ TexKind TextureKindOf(const TextureDesc& d) { if (d.cube) return kTexCube; if (d
 bool VulkanBackend::CreateTexImage(Tex& tx, const TextureDesc& d, const FormatInfo& fi, uint32_t overlayScale) {
     if (tx.res.Valid()) DeferDestroyImage(tx.res);
     tx = Tex{};
+    tx.sourceBytes = TotalSize(d);
     tx.fmt = HostFormatVk(fi.host);
     if (fi.depth) {
         constexpr VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -2116,11 +2169,63 @@ bool VulkanBackend::CreateTexImage(Tex& tx, const TextureDesc& d, const FormatIn
     VkImageType type = d.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     uint32_t layers = d.cube ? 6 : (type == VK_IMAGE_TYPE_3D ? d.depth : 1);
     tx.res = CreateImage(w, h, tx.fmt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                         fi.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, layers, type, tx.levels);
+                         fi.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, layers, type, tx.levels, true);
     if (tx.res.Valid()) g_vkPerf.newtex++;
     return tx.res.Valid();
 }
 bool VulkanBackend::UploadTexImage(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p, const uint32_t* colours) {
+    // A P8 chain is contiguous in guest memory. Keep an exact snapshot
+    // only after a re-upload, avoiding storage for immutable assets.
+    if (d.format == 0x0B && colours && !d.sign && !d.linear && !d.cube && d.depth == 1 &&
+        !tx.overlay_variant && std::has_single_bit(d.width) && std::has_single_bit(d.height) && tx.levels <= 16) {
+        const size_t total = tx.sourceBytes;
+        constexpr size_t paletteBytes = 256 * sizeof(uint32_t);
+        auto& prior = tx.indexedSource;
+        const bool compare = prior.size() == total + paletteBytes &&
+                             std::memcmp(prior.data() + total, colours, paletteBytes) == 0;
+        VkBufferImageCopy copies[16]{};
+        size_t source[16], offset = 0, bytes = 0;
+        uint32_t count = 0;
+        for (uint32_t l = 0; l < tx.levels; ++l) {
+            const auto w = std::max(1u, d.width >> l), h = std::max(1u, d.height >> l);
+            const size_t size = size_t(w) * h;
+            if (!compare || std::memcmp(prior.data() + offset, p + offset, size) != 0) {
+                source[count] = offset;
+                copies[count].bufferOffset = bytes;
+                copies[count].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+                copies[count].imageExtent = {w, h, 1};
+                ++count;
+                bytes += size * 4;
+            }
+            offset += size;
+        }
+        if (!count) return true;
+        if (tx.frame && total <= 65536) {
+            prior.resize(total + paletteBytes);
+            std::memcpy(prior.data(), p, total);
+            std::memcpy(prior.data() + total, colours, paletteBytes);
+            p = prior.data();
+        }
+        EndPass();
+        Transition(tx.res, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        Alloc a = UploadAlloc(bytes, 16);
+        if (!a.cpu) return false;
+        const bool trace = video_trace::RenderEnabled();
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto w = copies[i].imageExtent.width, h = copies[i].imageExtent.height;
+            const auto start = trace ? video_trace::Now() : 0;
+            ExpandP8(p + source[i], w, h, colours, a.cpu + copies[i].bufferOffset);
+            if (trace) video_trace::RenderEvent("texture_decode", presents_, video_trace::Now() - start,
+                                                size_t(w) * h * 4, d.format);
+            copies[i].bufferOffset += a.off;
+        }
+        g_vkPerf.texups += count;
+        g_vkPerf.texupBytes += bytes;
+        vkCmdCopyBufferToImage(Cmd(), a.buffer, tx.res.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, copies);
+        Transition(tx.res, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        return true;
+    }
+    tx.indexedSource.clear();
     EndPass();
     Transition(tx.res, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (tx.overlay_scale > 1) {
@@ -2235,8 +2340,18 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     TexInfo& info = stages.info[stage];
     const StagePalette palette = ReadStagePalette(s, stage, d);
     const TextureKey key{d, palette.va};
-    Tex& tx = textures_[key];
-    const uint32_t total = TotalSize(d);
+    auto& recent = recentTextures_[stage];
+    if (!recent || recent->first != key) recent = &*textures_.try_emplace(key).first;
+    Tex& tx = recent->second;
+    const bool first = !tx.res.Valid();
+    auto discard = [&]() -> VkImageView {
+        recentTextures_.fill(nullptr);
+        DeferDestroyImage(tx.res);
+        textures_.erase(key);
+        return VK_NULL_HANDLE;
+    };
+    if (first && !CreateTexImage(tx, d, fi)) return discard();
+    const uint32_t total = tx.sourceBytes;
     // Exact layouts have already taken BindTargetTexture. Only reconcile a
     // single live linear producer here. Several simultaneous render targets
     // sharing rows require finer ownership information than a draw serial.
@@ -2252,8 +2367,6 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
         }
         if (alias && !PatchLinear(*alias)) return VK_NULL_HANDLE;
     }
-    const bool first = !tx.res.Valid();
-    if (first && !CreateTexImage(tx, d, fi)) { textures_.erase(key); return VK_NULL_HANDLE; }
     const uint64_t revision = DirtyRevision();
     const bool nextFrame = tx.frame != presents_ + 1;
     // Compare the actual bytes so even direct guest writes stay visible.
@@ -2297,7 +2410,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
         }
         if (changed || variant != tx.overlay_variant || scale != tx.overlay_scale) {
             if (scale != tx.overlay_scale) {
-                if (!CreateTexImage(tx, d, fi, scale)) { textures_.erase(key); return VK_NULL_HANDLE; }
+                if (!CreateTexImage(tx, d, fi, scale)) return discard();
                 tx.overlay_match = true;
             }
             tx.aliasIdentity = tx.aliasVersion = 0;
@@ -2305,11 +2418,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
             tx.overlay_variant = variant;
             if (palette.va && overlay && overlay->map_palette)
                 overlay->map_palette(d, p, colours);
-            if (!UploadTexImage(tx, d, fi, p, palette.va ? colours : nullptr)) {
-                DeferDestroyImage(tx.res);
-                textures_.erase(key);
-                return VK_NULL_HANDLE;
-            }
+            if (!UploadTexImage(tx, d, fi, p, palette.va ? colours : nullptr)) return discard();
         }
         tx.epoch = epoch;
         tx.revision = revision;
@@ -2529,10 +2638,9 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     const FormatInfo& fi = Format(d.format);
     info.kind = TextureKindOf(d); info.rect = d.linear;
     // The BGRA color-target view cannot represent guest Y16 bytes or sampled channels.
-    if (fi.host == Host::R16Unorm) return BindGuestTexture(s, stage, d, fi, stages);
-    const auto [first, last] = targets_.equal_range(SizedTargetKey(d.data, fi.depth, d.width, d.height));
-    if (d.cube || d.depth != 1 || fi.compressed)
+    if (fi.host == Host::R16Unorm || d.cube || d.depth != 1 || fi.compressed)
         return BindGuestTexture(s, stage, d, fi, stages);
+    const auto [first, last] = targets_.equal_range(SizedTargetKey(d.data, fi.depth, d.width, d.height));
     if (d.levels > 1) {
         if (!fi.depth) {
             for (auto tit = first; tit != last; ++tit) {
@@ -4443,6 +4551,7 @@ void VulkanBackend::SavePipelineCache() {
 }
 void VulkanBackend::ReleaseOldTextures() {
     if (presents_ % 60 != 0 || textures_.size() <= 2048) return;
+    recentTextures_.fill(nullptr);
     for (auto it = textures_.begin(); it != textures_.end();)
         if (it->second.frame + 600 < presents_) { DeferDestroyImage(it->second.res); it = textures_.erase(it); } else ++it;
 }
@@ -4669,6 +4778,7 @@ void VulkanBackend::Destroy() {
     for (auto& [addr, m] : targetMips_) DestroyImage(m.img);
     targetMips_.clear();
     for (auto& [k, tx] : textures_) DestroyImage(tx.res);
+    recentTextures_.fill(nullptr);
     textures_.clear();
     for (auto& [k, l] : late_) { DestroyImage(l.down); for (int i = 0; i < kFrames; i++) if (l.rb[i]) { vkDestroyBuffer(device_, l.rb[i], nullptr); vkFreeMemory(device_, l.rbm[i], nullptr); } }
     DestroyImage(lut_); DestroyImage(nullImage_);

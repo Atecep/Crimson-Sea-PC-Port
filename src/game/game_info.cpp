@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
@@ -54,6 +55,34 @@ void KeyDebrisPalette(const gpu::TextureDesc& texture, const uint8_t* indices, u
     if (RestoreFieldAlpha(texture, palette)) return;
     if (texture.height != 64 || (texture.width != 64 && texture.width != 128)) return;
 
+    // Both layouts consist of one or two 64x64 Morton squares. Number
+    // colours on first use, including duplicate entries in the palette.
+    // Channel sign flips are bijective, so cannot change these numbers.
+    static constexpr auto morton = [] {
+        std::array<unsigned, 128> offsets{};
+        for (unsigned x = 0; x < offsets.size(); ++x)
+            for (unsigned b = 0; b < 7; ++b)
+                offsets[x] |= ((x >> b) & 1u) << (2 * b);
+        return offsets;
+    }();
+    std::array<uint16_t, 256> ids{};
+    std::unordered_map<uint32_t, uint32_t> colours;
+    colours.reserve(256);
+    uint64_t signature = 1469598103934665603ull;
+    for (unsigned y = 0; y < texture.height; ++y) {
+        const auto* row = indices + 2 * morton[y];
+        for (unsigned x = 0; x < texture.width; ++x) {
+            const auto index = row[morton[x]];
+            auto& id = ids[index];
+            if (!id) id = uint16_t(colours.try_emplace(palette[index], uint32_t(colours.size()) + 1).first->second);
+            signature = (signature ^ (id - 1u)) * 1099511628211ull;
+        }
+    }
+    constexpr uint64_t papers = 0x88D4A138AB78A6F1ull;
+    constexpr uint64_t wall_stain = 0x4F9338C3EDF51875ull;
+    if (signature != (texture.width == 64 ? papers : wall_stain)) return;
+
+    // Only the confirmed decals require the decoded border colours.
     std::vector<uint8_t> pixels;
     uint32_t pitch = 0;
     gpu::DecodeLevel(texture, 0, 0, indices, palette, pixels, pitch);
@@ -62,19 +91,6 @@ void KeyDebrisPalette(const gpu::TextureDesc& texture, const uint8_t* indices, u
         std::memcpy(&colour, pixels.data() + offset, sizeof(colour));
         return colour;
     };
-
-    // Identify each verified indexed pattern across palettes by numbering colours
-    // in order of first use. Shared scene palettes can recolour the same decal.
-    std::unordered_map<uint32_t, uint32_t> colours;
-    colours.reserve(256);
-    uint64_t signature = 1469598103934665603ull;
-    for (size_t i = 0; i < pixels.size(); i += 4) {
-        const auto entry = colours.try_emplace(read(i), uint32_t(colours.size())).first;
-        signature = (signature ^ entry->second) * 1099511628211ull;
-    }
-    constexpr uint64_t papers = 0x88D4A138AB78A6F1ull;
-    constexpr uint64_t wall_stain = 0x4F9338C3EDF51875ull;
-    if (signature != (texture.width == 64 ? papers : wall_stain)) return;
 
     std::vector<uint32_t> border;
     border.reserve((texture.width + texture.height) * 2);
