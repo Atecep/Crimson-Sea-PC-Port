@@ -13,6 +13,9 @@
 
 // The portable host resolves these guest calls through the SDK bridge.
 X86_EXTERN_FUNC(sub_000F5E10);
+X86_EXTERN_FUNC(sub_000F4EB0);
+X86_EXTERN_FUNC(sub_00055D80);
+X86_EXTERN_FUNC(sub_00067200);
 X86_EXTERN_FUNC(sub_0028EF80);
 X86_EXTERN_FUNC(sub_00133B40);
 X86_EXTERN_FUNC(__imp__sub_0001BFE0);
@@ -69,21 +72,46 @@ bool CanCheckDash(uint32_t state) {
     }
 }
 
+bool IsSwordSequence(uint32_t state) {
+    return state == 0x34u || state == 0x35u;
+}
+
+void DashFromSword(X86Context ctx, uint8_t* base, uint32_t actor, uint32_t stick) {
+    // Preserve any intervening state change (damage, scripted action, etc.).
+    if (!IsSwordSequence(kernel::R32(actor + 0x3E4u))) return;
+    X86_PUSH32(stick);
+    X86_PUSH32(actor);
+    X86_PUSH32(0u);
+    sub_000F4EB0(ctx, base);
+    if (!ctx.eax) return;
+
+    // Discard the buffered follow-up and finish the active swing as at F2E3A.
+    kernel::W32(actor + 0x624u, 0u);
+    kernel::W32(actor + 0x628u, 0u);
+    kernel::W32(actor + 0x4C8u, 0u);
+    ctx.edi = actor + 0x568u;
+    X86_PUSH32(0u);
+    sub_00055D80(ctx, base);
+    ctx.edi = actor + 0x99Cu;
+    X86_PUSH32(0u);
+    sub_00067200(ctx, base);
+}
+
 // The guest snapshots both pressed and held buttons before choosing an
 // action. Apply dash priority for this dispatch only, then restore both.
-struct ScopedFireMask {
+struct ScopedAttackMask {
     uint32_t stick;
     uint32_t pressed;
     uint32_t held;
 
-    ScopedFireMask(uint32_t input, uint32_t edges, uint32_t buttons, bool retryDash)
+    ScopedAttackMask(uint32_t input, uint32_t edges, uint32_t buttons, uint32_t blocked, bool retryDash)
         : stick(input), pressed(edges), held(buttons) {
         if (!stick) return;
-        kernel::W32(stick + 0xF4u, (pressed & ~0x0400u) | (retryDash ? 0x0200u : 0u));
-        kernel::W32(stick + 0xFCu, held & ~0x0400u);
+        kernel::W32(stick + 0xF4u, (pressed & ~blocked) | (retryDash ? 0x0200u : 0u));
+        kernel::W32(stick + 0xFCu, held & ~blocked);
     }
 
-    ~ScopedFireMask() {
+    ~ScopedAttackMask() {
         if (!stick) return;
         kernel::W32(stick + 0xF4u, pressed);
         kernel::W32(stick + 0xFCu, held);
@@ -494,9 +522,17 @@ X86_FUNC(sub_000F08B0) {
         const float x = ReadF32(stick), y = ReadF32(stick + 4u);
         pending = {actor, CameraRelativeYaw(x, y), std::min(std::hypot(x, y), 1.0f)};
     }
-    const bool dashPriority = player && (inDash || retry || ((edges & 0x0200u) && CanCheckDash(state)));
-    const bool maskFire = dashPriority && ((edges | buttons) & 0x0400u);
-    const ScopedFireMask mask(maskFire || retry ? stick : 0, edges, buttons, retry);
+    // Sword branches interpret B as a combo follow-up. Consume that edge
+    // locally and use the same native ground dash as the shooting branches.
+    // Respect the dispatcher override at F0946 and the input gate at EF0A0.
+    const bool swordDash = freeOrbit && IsSwordSequence(state) && (edges & 0x0200u) &&
+                           (buttons & 0x0200u) && !kernel::R32(actor + 0x4CCu) &&
+                           kernel::R32(0x0047BD1Cu + kernel::R32(0x0047B730u) * 0xF0u) != 1u;
+    const bool dashPriority = player && (inDash || retry || swordDash ||
+                                         ((edges & 0x0200u) && CanCheckDash(state)));
+    const uint32_t blocked = swordDash ? 0x0E00u : 0x0C00u;
+    const bool maskAttack = dashPriority && ((edges | buttons) & blocked);
+    const ScopedAttackMask mask(maskAttack || retry ? stick : 0, edges, buttons, blocked, retry);
 
     // Keep the original movement and recovery clips in control of yaw,
     // speed and duration, even if fire is pressed again during recovery.
@@ -531,7 +567,7 @@ X86_FUNC(sub_000F08B0) {
     }
 
     const bool shooting = !dashPriority && (buttons & 0x0400u) != 0u;
-    const bool swordAttack = !lockOnOrStrafe && (buttons & 0x0800u) != 0u;
+    const bool swordAttack = !dashPriority && !lockOnOrStrafe && (buttons & 0x0800u) != 0u;
     const bool jumping = !lockOnOrStrafe && (buttons & 0x0100u) != 0u;
     const bool dodging = !lockOnOrStrafe && (buttons & 0x0200u) != 0u;
     const bool freeLocomotion = IsFreeLocomotion(state);
@@ -626,6 +662,7 @@ X86_FUNC(sub_000F08B0) {
         WriteF32(stick, 0.0f);
         WriteF32(stick + 4u, hasMove ? magnitude : 1.0f);
         __imp__sub_000F08B0(ctx, base);
+        if (swordDash) DashFromSword(ctx, base, actor, stick);
         kernel::W32(stick, xBits);
         kernel::W32(stick + 4u, yBits);
 
