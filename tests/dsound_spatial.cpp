@@ -10,6 +10,13 @@ static void Near(float actual, float expected) {
 }
 
 int main() {
+    // A 2D input still needs spatial mixing at its CTRL3D output.
+    static_assert(!VoiceMode(0).UsesSpatialMix());
+    static_assert(VoiceMode(0x10).UsesSpatialMix());
+    static_assert(VoiceMode(0x10).has_data);
+    static_assert(VoiceMode(0x400000).use_data);
+    static_assert(!VoiceMode(0x400010).UsesSpatialMix());
+
     Settings<Listener> listener;
     Settings<Source> buffer, stream;
     auto mix = [&] { return Calculate(listener.current, buffer.current); };

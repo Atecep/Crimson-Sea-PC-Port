@@ -142,7 +142,6 @@ constexpr uint32_t kPacketPending = 0x8000000A, kFlushed = 0x80004004;  // E_PEN
 constexpr uint32_t kInvalidCall = 0x88780032u;                          // DSERR_INVALIDCALL
 constexpr uint32_t kFail = 0x80004005u;                                 // E_FAIL
 constexpr uint32_t kEarsFlags = 0x200010u;   // DSBCAPS_CTRL3D | XACT listener-placed flag
-constexpr uint32_t kDataFlags = 0x400010u;   // DSBCAPS_CTRL3D | XACT precomputed voice data flag
 constexpr uint32_t kMuteMaxFlag = 0x20000u;  // DSBCAPS_MUTE3DATMAXDISTANCE
 constexpr uint32_t kFrame = 32;              // internal mixer block size (console voice processor step)
 
@@ -190,12 +189,10 @@ struct Voice {
     int32_t bin_mb[32] = {};  // by mix bin
     spatial::Settings<spatial::Source> spatial_state;
     uint32_t output = 0;  // submix buffer, if any
-    bool use_data = false;
-    bool has_data = true;
+    spatial::VoiceMode mode;
     bool ears = false;
     bool mute_past_max = false;
     uint32_t voice_data[14] = {};  // DS3DVOICEDATA, same masked dwords as the guest
-    bool is3d = false;
     // envelope generators: [0] = DSEG_MULTI (pitch/filter), [1] = DSEG_AMPLITUDE (volume/release)
     struct Envelope {
         enum Phase : uint8_t { Off = 0, Delay, Attack, Hold, Decay, Sustain, Release, Done };
@@ -390,13 +387,13 @@ float Levels(const Voice& v, float g[2][2]) {
             uint32_t b = bin[s];
             if (speakers && (b == 3 || b > 9)) continue;  // sub and effect sends
             int32_t mb = SlotVolumeMb(v, *route, b);
-            if (v.use_data) {
+            if (v.mode.use_data) {
                 mb += int32_t(v.voice_data[1]) + int32_t(v.voice_data[2]);
                 if (b == 2) mb += int32_t(v.voice_data[6]);
                 else if (b == 6 || b == 7) mb += int32_t(v.voice_data[5]);
             }
             float x = std::ldexp(Db(mb) * (b == 2 ? 0.707f : 1.0f), -g_bin_headroom[b]);
-            if (v.use_data && (b == 8 || b == 9)) x = 0;  // back crosstalk pair is silent on stereo
+            if (v.mode.use_data && (b == 8 || b == 9)) x = 0;  // back crosstalk pair is silent on stereo
             // even bins are left, odd right, 2 is the centre
             if (!speakers || b == 2 || !(b & 1)) g[c][0] = std::max(g[c][0], x);
             if (!speakers || b == 2 || (b & 1)) g[c][1] = std::max(g[c][1], x);
@@ -406,7 +403,7 @@ float Levels(const Voice& v, float g[2][2]) {
     // to each input before summing, even when the mix-in has no PCM itself.
     float pitch = 1;
     auto apply = [&](const Voice& stage) {
-        if (!stage.is3d || stage.use_data) return;
+        if (!stage.mode.UsesSpatialMix()) return;
         const auto& src = stage.spatial_state.current;
         if (stage.mute_past_max && src.mode != 2) {
             const auto d = (src.mode == 1 ? src.position : src.position - g_listener.current.position).Length();
@@ -1091,9 +1088,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
     uint32_t flags = R32(desc + 4), bytes = R32(desc + 8);  // DSBUFFERDESC: size, flags, bytes, format, mix bins
     ReadFormat(v, R32(desc + 12));
     SetBins(v, R32(desc + 16));
-    v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
+    v.mode = spatial::VoiceMode(flags);
     v.ears = (flags & kEarsFlags) != 0;
-    v.has_data = v.use_data = (flags & kDataFlags) != 0;
     v.mute_past_max = (flags & kMuteMaxFlag) != 0;
     v.headroom_mb = DefaultHeadroomMb(flags);
     v.headroom = Db(-v.headroom_mb);
@@ -1845,9 +1841,8 @@ static void InitStreamVoice(uint32_t desc, uint32_t obj) {
     v.callback = R32(desc + 12);
     v.context = R32(desc + 16);
     SetBins(v, R32(desc + 20));
-    v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
+    v.mode = spatial::VoiceMode(flags);
     v.ears = (flags & kEarsFlags) != 0;
-    v.has_data = v.use_data = (flags & kDataFlags) != 0;
     v.mute_past_max = (flags & kMuteMaxFlag) != 0;
     v.headroom_mb = DefaultHeadroomMb(flags);
     v.headroom = Db(-v.headroom_mb);
@@ -2138,8 +2133,8 @@ uint32_t Use3DVoiceData(uint32_t obj, bool enabled) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Voice* v = Find(obj);
     if (!v) return 0x80070057u;
-    v->use_data = v->has_data && enabled;
-    LOG_FIRST(8, "dsound: voice %08X precomputed 3D=%d", obj, int(v->use_data));
+    v->mode.use_data = v->mode.has_data && enabled;
+    LOG_FIRST(8, "dsound: voice %08X precomputed 3D=%d", obj, int(v->mode.use_data));
     return 0;
 }
 uint32_t Set3DVoiceData(uint32_t obj, uint32_t data) {
@@ -2150,7 +2145,7 @@ uint32_t Set3DVoiceData(uint32_t obj, uint32_t data) {
     static constexpr uint8_t first[8] = {1, 2, 3, 5, 7, 9, 10, 12};
     static constexpr uint8_t count[8] = {1, 1, 2, 2, 2, 1, 2, 2};
     uint32_t flags = R32(data);
-    if (!v->has_data) flags &= 0x40u;
+    if (!v->mode.has_data) flags &= 0x40u;
     if (flags & 0xFF) v->voice_data[0] = flags;
     for (uint32_t bit = 0; bit < 8; bit++)
         if (flags & (1u << bit))
@@ -2180,7 +2175,7 @@ uint32_t GetVoiceProperties(uint32_t obj, uint32_t out) {
     int32_t pitch = v->has_pitch ? v->pitch : (v->freq ? FrequencyToPitch(v->freq) : FrequencyToPitch(v->rate));
     W32(out + 0x44, uint32_t(std::clamp(pitch, -0x7FFF, 0x1FFF)));
     static constexpr uint8_t data[5] = {1, 2, 9, 7, 8};
-    for (uint32_t i = 0; i < 5; i++) W32(out + 0x48 + i*4, v->use_data ? v->voice_data[data[i]] : 0);
+    for (uint32_t i = 0; i < 5; i++) W32(out + 0x48 + i*4, v->mode.use_data ? v->voice_data[data[i]] : 0);
     return 0;
 }
 HLE_STDCALL(IDirectSoundBuffer_GetVoiceProperties, 2) { return dsound::GetVoiceProperties(a[0], a[1]); }
