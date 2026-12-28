@@ -21,6 +21,13 @@ struct VoiceMode {
     constexpr bool UsesSpatialMix() const { return is3d && !use_data; }
 };
 
+// Levels already folds speaker and crosstalk slots into the front pair.
+// A software-spatialized voice must never send its dry mono signal around
+// that calculation, even to an effect that can return to the speakers.
+constexpr bool SendRawBin(uint32_t bin, bool spatialized, bool surround) {
+    return !spatialized && bin >= (surround ? 2u : 10u);
+}
+
 // The mixer and HLE share the device lock. An immediate write also replaces
 // that field in a pending snapshot without publishing other deferred fields.
 template<class State>

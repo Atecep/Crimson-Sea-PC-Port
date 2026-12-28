@@ -759,6 +759,7 @@ void RenderMix(float* out, uint32_t frames, bool six_ch) {
     std::memset(out, 0, frames * out_ch * sizeof(float));
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     const bool use_dsp = dsp::Loaded();
+    const bool surround = six_ch && audio::IsSurround();
     thread_local std::vector<float> dsp_bins;
     if (use_dsp) {
         dsp_bins.assign(size_t(frames) * dsp::kBins, 0.0f);
@@ -773,6 +774,7 @@ void RenderMix(float* out, uint32_t frames, bool six_ch) {
         const Voice* route = &v;
         if (auto it = g_voices.find(v.output); v.output && it != g_voices.end() && &it->second != &v)
             route = &it->second;
+        const bool spatialized = v.mode.UsesSpatialMix() || route->mode.UsesSpatialMix();
         if (capture) { capture->Voice(v,g); std::fill(capture->source.begin(),capture->source.end(),0.f); }
         uint32_t base = v.data + v.play_start;
         const double voice_rate = v.has_pitch
@@ -917,7 +919,7 @@ void RenderMix(float* out, uint32_t frames, bool six_ch) {
                     dst[1] += r;
                     for (uint32_t s = 0; s < route->nbins; ++s) {
                         const uint32_t bin = route->bin[s];
-                        if (bin >= 2 && bin < dsp::kBins) {
+                        if (bin < dsp::kBins && spatial::SendRawBin(bin, spatialized, surround)) {
                             const float sg = std::ldexp(Db(SlotVolumeMb(v, *route, bin)), -g_bin_headroom[bin]);
                             dst[bin] += 0.5f * (a + b) * sg;
                         }
